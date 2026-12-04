@@ -122,8 +122,15 @@ def test_step1_missing_required_stays(env):
     at = submit_step1(start(), "100m", nickname="", best="", target="")
     assert not at.exception
     assert at.session_state.step == 1
-    assert len(at.error) == 3
+    assert len(at.error) == 2  # ベスト・目標タイム（ニックネームは任意）
     assert on_step1(at)
+
+
+def test_step1_nickname_optional_defaults(env):
+    at = submit_step1(start(), "800m", nickname="")
+    assert not at.exception and not at.error
+    assert at.session_state.step == 2
+    assert at.session_state.user_data["nickname"] == "ランナー"
 
 
 def test_skip_diagnosis_generates_plan(env):

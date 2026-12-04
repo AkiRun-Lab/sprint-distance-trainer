@@ -31,6 +31,8 @@ from src.ui.input_view import (
     quota_html, scores_html, step_html, title_html,
 )
 
+DEFAULT_NICKNAME = "ランナー"  # ニックネーム未入力時（AIへの指示文に入る）
+
 # =============================================
 # ページ設定
 # =============================================
@@ -244,9 +246,12 @@ def render_step2():
         # 診断結果を保持中：再アップロード導線・回数制限警告・スキップは出さない
         # （スキップを出すと押した瞬間に取得済みの診断結果が破棄されるため）
         with st.container(key="sdt-card-score"):
-            render_html(scores_html(ss.form_scores))
+            render_html(scores_html(ss.form_scores, note=False))
             if ss.get("form_used_fallback"):
                 st.caption(FORM_FALLBACK_NOTE)
+            # 診断直後に全文を読めるよう、開いた状態で出す（計画の画面では閉じた状態）
+            with st.expander("診断の全文を読む", expanded=True):
+                st.markdown(ss.form_diagnosis)
             st.button("計画を作成する", type="primary", key="sdt_plan_run",
                       on_click=start_plan, args=(True,), width="stretch")
     else:
@@ -560,7 +565,7 @@ if st.session_state.step == 1:
         render_html(step_html(2, "あなたについて"))
         col1, col2 = st.columns(2)
         with col1:
-            nickname = st.text_input("ニックネーム", placeholder="あきら", key="nickname_input")
+            nickname = st.text_input("ニックネーム（任意）", placeholder="未入力なら「ランナー」", key="nickname_input")
             gender = st.selectbox("性別", ["男性", "女性", "その他"])
         with col2:
             age = st.number_input("年齢", min_value=10, max_value=100, value=30)
@@ -585,8 +590,6 @@ if st.session_state.step == 1:
 
     if submitted:
         errors = []
-        if not nickname.strip():
-            errors.append("ニックネームを入力してください")
         if not current_best.strip():
             errors.append("現在のベストタイムを入力してください")
         if not target_time.strip():
@@ -598,7 +601,7 @@ if st.session_state.step == 1:
         else:
             st.session_state.user_data = {
                 "distance": st.session_state.get("distance_select", distance),
-                "nickname": nickname.strip(),
+                "nickname": nickname.strip() or DEFAULT_NICKNAME,
                 "age": age,
                 "gender": gender,
                 "training_days": training_days,

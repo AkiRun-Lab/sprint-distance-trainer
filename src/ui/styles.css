@@ -140,3 +140,12 @@ a.sdt-btn.gold:hover{filter:brightness(1.1)}
 .sdt-pv .num small.wk{display:block;font-size:13px;line-height:1.3;margin-top:2px}
 .st-key-sdt-card-save [data-testid='stHorizontalBlock']{flex-wrap:wrap!important}
 .st-key-sdt-card-save [data-testid='stColumn']{min-width:240px!important}
+
+/* 折りたたみ欄（診断の全文・計画の補足）：閉じていても目立つように */
+[data-testid="stExpander"] details{border:1px solid rgba(255,138,122,.55)!important;border-left:4px solid #FF8A7A!important;border-radius:12px!important;background:#182130}
+[data-testid="stExpander"] summary{padding:14px 16px!important;font-weight:700;font-size:16px;color:#E8EDF3}
+[data-testid="stExpander"] summary:hover{background:rgba(255,138,122,.08)}
+[data-testid="stExpander"] summary svg,[data-testid="stExpander"] summary [data-testid="stIconMaterial"]{color:#FF8A7A!important;fill:#FF8A7A}
+[data-testid="stExpander"] details:not([open]) summary::after{content:"タップで開く";margin-left:auto;font-size:12px;font-weight:500;color:#FF8A7A;white-space:nowrap}
+[data-testid="stExpander"] h1,[data-testid="stExpander"] h2,[data-testid="stExpander"] h3,[data-testid="stExpander"] h4{font-size:17px!important;line-height:1.5!important;padding:14px 0 4px!important;margin:0!important;color:#FF8A7A}
+[data-testid="stExpander"] [data-testid="stHeaderActionElements"]{display:none!important}
