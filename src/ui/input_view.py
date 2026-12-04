@@ -4,7 +4,7 @@ HTMLは1行の文字列で返す（改行や字下げを入れるとMarkdownの�
 """
 import html
 import unicodedata
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from ..config import APP_VERSION
 
@@ -67,14 +67,24 @@ def step_html(number, title, note=""):
     return f'<div class="sdt-step"><span class="n">{int(number)}</span><span class="t" role="heading" aria-level="2">{_e(title)}</span>{n}</div>'
 
 
-def preview_html(weeks, start_date, diff):
-    """計画の長さ・開始日・縮めるタイムの3つ。start_date は calculate_plan_weeks の戻り値"""
+def start_html(start_date, today=None):
+    """開始日の表示。開始日が今週の月曜なら「今週（11/30〜）」、それ以外は「12/7（月）」"""
     md, wd = format_start_date(start_date)
+    if today is not None:
+        d = datetime.strptime(start_date, "%Y年%m月%d日").date()
+        t = today.date() if isinstance(today, datetime) else today
+        if d == t - timedelta(days=t.weekday()):
+            return f'今週<small>（{_e(md)}〜）</small>'
+    return f'{_e(md)}<small>{_e(wd)}</small>'
+
+
+def preview_html(weeks, start_date, diff, today=None):
+    """計画の長さ・開始日・縮めるタイムの3つ。start_date は calculate_plan_weeks の戻り値"""
     num, _, unit = str(diff).partition(" ")
     unit_html = f"<small> {_e(unit)}</small>" if unit else ""
     return ('<div class="sdt-pv">'
             f'<div><div class="sdt-label">計画の長さ</div><div class="num a1">{int(weeks)}<small> 週</small></div></div>'
-            f'<div><div class="sdt-label">開始日</div><div class="num">{_e(md)}<small>{_e(wd)}</small></div></div>'
+            f'<div><div class="sdt-label">開始日</div><div class="num">{start_html(start_date, today)}</div></div>'
             f'<div><div class="sdt-label">縮めるタイム</div><div class="num">{_e(num)}{unit_html}</div></div></div>')
 
 

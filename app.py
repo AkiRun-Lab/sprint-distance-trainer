@@ -369,7 +369,7 @@ if st.session_state.step == 1:
 
         # 計画生成時と同じ関数で週数・開始日を出す（自前で再計算しない）
         preview_weeks, preview_start = calculate_plan_weeks(race_date.strftime("%Y-%m-%d"), distance)
-        render_html(preview_html(preview_weeks, preview_start, diff_text(current_best, target_time)))
+        render_html(preview_html(preview_weeks, preview_start, diff_text(current_best, target_time), today=jst_now()))
 
     with st.container(key="sdt-card-step2"):
         render_html(step_html(2, "あなたについて"))

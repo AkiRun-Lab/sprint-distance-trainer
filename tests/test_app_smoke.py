@@ -229,9 +229,9 @@ def test_preview_matches_calculate_plan_weeks(env, fixed_app_now):
     weeks, start_date = src.planner.calculate_plan_weeks("2027-03-01", "100m")
     shown = preview_numbers(at)
     assert (weeks, start_date) == (13, "2026年12月07日")
-    md, wd = input_view.format_start_date(start_date)
+    md, _ = input_view.format_start_date(start_date)
     assert shown[0] == f"{weeks} 週"
-    assert shown[1] == f"{md}{wd}" == "12/7（月）"
+    assert shown[1] == f"今週（{md}〜）" == "今週（12/7〜）"  # 開始日＝今週の月曜（固定日時は水曜12/9）
     assert shown[2] == "—"  # タイム未入力
 
 
@@ -291,3 +291,12 @@ def test_input_view_html_is_single_line_without_script():
     assert "種目 &amp; タイム&lt;x&gt;" in parts[1]
     assert "13<small> 週</small>" in parts[2] and "12/7<small>（月）</small>" in parts[2]
     assert "—" in parts[3]
+
+
+def test_start_html_this_week_label():
+    from datetime import date
+    sat = date(2026, 12, 5)
+    assert input_view.start_html("2026年11月30日", sat) == "今週<small>（11/30〜）</small>"
+    assert input_view.start_html("2026年12月07日", sat) == "12/7<small>（月）</small>"
+    assert input_view.start_html("2026年11月23日", sat) == "11/23<small>（月）</small>"  # 先週以前は日付のまま
+    assert input_view.start_html("2026年11月30日") == "11/30<small>（月）</small>"  # today省略時は従来表示
