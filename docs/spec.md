@@ -105,7 +105,7 @@ JSON スキーマ（主要フィールド）：
     ↓
 [Files API] 動画を自動削除（cleanup_video）
     ↓
-[app.py] 「診断完了！」＋「計画を作成する →」ボタンを同時表示
+[app.py] スコア（横棒）＋「計画を作成する」ボタンを表示（診断は DiagnosisJob のバックグラウンドスレッドで実行し、画面の再実行では二重起動しない）
 ```
 
 - アップロード形式：MP4 / MOV / AVI / WEBM
@@ -122,7 +122,7 @@ JSON スキーマ（主要フィールド）：
     ↓
 [plan_prompts.py] build_plan_prompt() でプロンプトを構築
     ↓
-[threading.Thread] バックグラウンドで generate_plan() を実行
+[PlanJob（threading.Thread）] バックグラウンドで generate_plan() を実行（再実行で二重起動しない）
     ↓
 [planner.py] Gemini API 呼び出し（リトライ最大2回）
     ↓

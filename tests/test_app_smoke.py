@@ -853,3 +853,46 @@ def test_supplement_titles_and_line_breaks():
                                    "precautions": ["休養を入れる"], "coach_message": "がんばりましょう"})
     assert [t for t, _ in blocks] == ["この計画のねらい", "各期の内容", "注意事項", "コーチより"]
     assert blocks[1][1] == "第1〜7週 基盤  \n第8〜13週 スピード"
+
+
+# ---------------------------------------------------------------
+# 埋め込み連携（高さ通知・先頭へ戻す通知・WordPress受信スクリプト）
+# ---------------------------------------------------------------
+def _frame_html(at):
+    """画面に出ているiframe（st.iframe）の埋め込みHTMLをすべて連結して返す"""
+    return "\n".join(e.proto.srcdoc for e in at.get("iframe"))
+
+
+def test_height_notice_always_present_and_scroll_notice_only_on_switch(env):
+    at = start()
+    html = _frame_html(at)
+    assert "sdt:height" in html
+    assert "sdt:scroll-top" not in html  # 初回表示では送らない
+    at = submit_step1(at, "800m")
+    assert at.session_state.step == 2
+    assert _frame_html(at).count("sdt:scroll-top") == 1  # 入力→診断で1回
+    at.run()  # 同じ画面の再実行
+    assert "sdt:scroll-top" not in _frame_html(at)
+    button(at, SKIP).click()
+    at.run()
+    html = _frame_html(at)
+    assert at.session_state.step in (2, 3)
+    assert html.count("sdt:scroll-top") <= 1
+
+
+def test_embed_scripts_survive_wordpress():
+    """WordPressは本文中の & や < を書き換えるため、埋め込みスクリプトでは使わない。originも固定する"""
+    import re
+    root = os.path.dirname(APP_DIR)
+    cases = [
+        (os.path.join(APP_DIR, "docs", "wordpress-embed.html"), "https://sprint-distance-trainer.streamlit.app"),
+        (os.path.join(os.path.dirname(root), "docs", "sdt-ui-refresh", "embed-test.html"), "https://sdt-ui-test.streamlit.app"),
+    ]
+    for path, origin in cases:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        scripts = re.findall(r"<script>(.*?)</script>", text, re.S)
+        assert scripts and all("&" not in s and "<" not in s for s in scripts), path
+        assert f"const APP_ORIGIN = '{origin}';" in text, path
+        assert "sdt:height" in text and "sdt:scroll-top" in text, path
+        assert "rfd" not in "".join(scripts).lower(), path

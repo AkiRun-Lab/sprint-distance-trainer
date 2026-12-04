@@ -15,8 +15,8 @@
     margin-bottom: 0;
     clip-path: inset(5px 5px 0 5px);
   }
-  @media (min-width: 768px) { .sdt-iframe { height: 2200px; } }
-  @media (max-width: 767px) { .sdt-iframe { height: 3800px; } }
+  @media (min-width: 768px) { .sdt-iframe { height: 1800px; } }
+  @media (max-width: 767px) { .sdt-iframe { height: 3000px; } }
 
   /* iframeの下に表示するコンテンツ（ダークモード） */
   .sdt-content {
@@ -260,3 +260,55 @@
     本ツールはAI（Google Gemini）による自動生成であり、専門コーチによる個別指導の代替ではありません。怪我や痛みがある場合は医療機関にご相談のうえ、トレーニング強度を調整してください。
   </div>
 </div>
+<script>
+// 注意：このスクリプトでは「小なり記号」と「アンパサンド」を使わない。
+// WordPressが表示時に別の文字へ書き換え、構文エラーで全体が止まる（2026-12-04に発生）
+(function() {
+const APP_ORIGIN = 'https://sprint-distance-trainer.streamlit.app';
+const MIN_HEIGHT = 700, MAX_HEIGHT = 9000, MARGIN = 60; // MARGINはStreamlit Cloudの外枠（約36px）を含む
+let pending = null;
+
+function toTop(iframe) {
+    window.scrollTo({ top: window.scrollY + iframe.getBoundingClientRect().top - 80, behavior: 'instant' });
+}
+
+// 埋め込みの枠を中身の高さに合わせる。枠より下を読んでいるあいだは動かさず、枠が見えたときに合わせる
+function applyHeight() {
+    const iframe = document.querySelector('.sdt-iframe');
+    if (!iframe || pending === null) return;
+    const before = iframe.getBoundingClientRect();
+    if (0 >= before.bottom) return;
+    const height = pending;
+    pending = null;
+    if (8 > Math.abs(before.height - height)) return;
+    const hidden = before.top >= window.innerHeight || window.innerHeight * 0.5 >= before.bottom;
+    iframe.style.height = height + 'px';
+    // 縮んだ結果、見ていた枠が画面から外れるときは枠の先頭へ戻す
+    if (hidden) return;
+    if (window.innerHeight * 0.3 > iframe.getBoundingClientRect().bottom) toTop(iframe);
+}
+window.addEventListener('scroll', applyHeight, { passive: true });
+
+window.addEventListener('message', function(e) {
+    if (e.origin !== APP_ORIGIN || !e.data || e.data.type !== 'sdt:height') return;
+    const h = Number(e.data.height);
+    if (!Number.isFinite(h) || 0 >= h) return;
+    pending = Math.min(Math.max(Math.ceil(h) + MARGIN, MIN_HEIGHT), MAX_HEIGHT);
+    applyHeight();
+});
+
+// アプリの「先頭へ戻す」合図で、埋め込みの先頭まで外側のページを動かす
+window.addEventListener('message', function(e) {
+    if (e.origin !== APP_ORIGIN) return;
+    if (!e.data || e.data.type !== 'sdt:scroll-top') return;
+    const iframe = document.querySelector('.sdt-iframe');
+    if (!iframe) return;
+    const rect = iframe.getBoundingClientRect();
+    // 埋め込みが画面に映っていない（別の場所を読んでいる）ときは動かさない
+    if (rect.height === 0 || 0 >= rect.bottom || rect.top >= window.innerHeight) return;
+    // 先頭がすでに見えていれば動かさない
+    if (rect.top >= 0) { if (window.innerHeight * 0.4 > rect.top) return; }
+    toTop(iframe);
+});
+})();
+</script>

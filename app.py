@@ -110,6 +110,54 @@ def start_plan(use_diagnosis):
     ss.step = 2
 
 
+def report_height():
+    """WordPressの埋め込み枠を中身に合わせるため、画面の高さを外側へ送り続ける（受け側はdocs/wordpress-embed.html）
+
+    内容を毎回同じにして、再実行で作り直されないようにする。届かなければ埋め込みは固定の高さのまま。
+    """
+    with st.container(key="sdt-height"):
+        st.iframe(
+            """<script>
+            let last = 0, sent = 0;
+            setInterval(() => { try {
+              const el = window.parent.document.querySelector('[data-testid="stMainBlockContainer"]');
+              const h = el ? Math.ceil(el.scrollHeight) : 0;
+              if (!h || (Math.abs(h - last) < 8 && Date.now() - sent < 3000)) return;
+              last = h; sent = Date.now();
+              window.top.postMessage({type: 'sdt:height', height: h}, '*');
+            } catch (e) {} }, 300);
+            </script>""", height=1)
+
+
+def scroll_to_top_once():
+    """画面が切り替わったとき（入力→診断→診断中→結果など）、前の画面のスクロール位置が残らないようにする
+
+    画面の種類が変わった描画でだけ1回送る。同じ画面の再実行では送らない。初回表示でも送らない。
+    """
+    ss = st.session_state
+    screen = (ss.step, ss.diag_job is not None, ss.plan_job is not None)
+    changed = ss.shown_screen is not None and ss.shown_screen != screen
+    ss.shown_screen = screen
+    # 要素の位置がずれると後続が作り直されるため、入れ物は毎回置く
+    with st.container(key="sdt-scroll"):
+        slot = st.empty()
+    if not changed:
+        return
+    with slot:
+        # 同じ内容のままだと再実行されないため、時刻を入れて毎回別の内容にする
+        st.iframe(
+            f"<!-- {time.time()} -->"
+            """<script>
+            const go = () => { try {
+              const main = window.parent.document.querySelector('[data-testid="stMain"]');
+              if (main) main.scrollTo(0, 0);
+            } catch (e) {}
+            // WordPressの埋め込みでは外側のページを動かせないため、合図だけ送る（受け側はdocs/wordpress-embed.html）
+            try { window.top.postMessage({type: 'sdt:scroll-top'}, '*'); } catch (e) {} };
+            go(); setTimeout(go, 200); setTimeout(go, 700);
+            </script>""", height=1)
+
+
 def render_diag_running(slot):
     """処理は DiagnosisJob のスレッドが進める。再描画・再接続されても同じ処理に付き直すだけで、二重に実行しない"""
     ss = st.session_state
@@ -380,6 +428,7 @@ def _init_session_state():
         "job_error": None,
         "job_can_retry": False,
         "plan_error": None,
+        "shown_screen": None,  # 直前に描画した画面の種類（切り替わりの検出用・埋め込みの先頭スクロール）
     }
     for k, v in defaults.items():
         if k not in st.session_state:
@@ -459,6 +508,8 @@ with st.sidebar:
 # =============================================
 load_css()
 render_html(title_html())
+report_height()
+scroll_to_top_once()
 
 # =============================================
 # STEP 1: 基本情報入力
