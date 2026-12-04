@@ -896,3 +896,12 @@ def test_embed_scripts_survive_wordpress():
         assert f"const APP_ORIGIN = '{origin}';" in text, path
         assert "sdt:height" in text and "sdt:scroll-top" in text, path
         assert "rfd" not in "".join(scripts).lower(), path
+
+
+def test_phase_bands_group_by_phase_number():
+    from src.ui import result_view as rv
+    names = ["Phase 1: 有酸素基盤期（GPP）"] * 3 + ["Phase 1: 有酸素基盤期（GPP）・回復週"] + \
+            ["Phase 2: スピード持久力期（SPP）"] * 2 + ["Phase 3: 競技期"] + ["テーパー"]
+    bands = rv.phase_bands([{"phase": n} for n in names])
+    assert bands == [("有酸素基盤期（GPP）", 4, 0, 3), ("スピード持久力期（SPP）", 2, 4, 5), ("競技期", 1, 6, 6), ("テーパー", 1, 7, 7)]
+    assert rv.phase_bands([{"phase": "第1期 基盤"}, {"phase": "第1期：基盤（強化）"}])[0][1] == 2
