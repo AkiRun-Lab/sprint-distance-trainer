@@ -112,30 +112,49 @@ def build_weeks(plan_data, start_date):
 _PHASE_KEY_RE = re.compile(r"^\s*(phase\s*\d+|フェーズ\s*\d+|第\s*\d+\s*期)\s*[:：.．、]?\s*", re.IGNORECASE)
 
 
+def _base_name(name):
+    """括弧の前までの名前（「競技期（テーパリング中期）」→「競技期」）"""
+    short = _PHASE_KEY_RE.sub("", name or "", count=1).strip()
+    return re.split(r"[（(]", short, maxsplit=1)[0].strip() or short
+
+
 def phase_key(name):
-    """期のまとまりを判定するキー。「Phase 1: 有酸素基盤期（GPP）・回復週」のようにAIが週ごとに
-    名前を少し変えても、先頭の番号（Phase 1／フェーズ1／第1期）が同じなら同じ期とみなす"""
+    """期のまとまりを判定するキー。AIは週ごとに名前を少し変えるので、
+    先頭の番号（Phase 1／フェーズ1／第1期）か、なければ括弧の前の名前が同じなら同じ期とみなす
+    （例：「競技期（レース特化）」「競技期（テーパリング中期）」→ 競技期）"""
     m = _PHASE_KEY_RE.match(name or "")
-    return re.sub(r"\s+", "", m.group(1)).lower() if m else (name or "").strip()
+    return re.sub(r"\s+", "", m.group(1)).lower() if m else _base_name(name)
 
 
 def phase_label(name):
-    """帯に出す短い名前（先頭の「Phase 1:」等を外す）"""
+    """表示用の名前（先頭の「Phase 1:」等を外す）"""
     short = _PHASE_KEY_RE.sub("", name or "", count=1).strip()
     return short or (name or "").strip()
 
 
 def phase_bands(weeks):
-    """連続する同じ期をまとめる。[(帯の名前, 週数, 開始位置, 終了位置)]（位置は weeks の添字）"""
+    """連続する同じ期をまとめる。[(期の名前, 週数, 開始位置, 終了位置)]（位置は weeks の添字）。
+    まとめた週で名前が違えば括弧の前の名前（例「競技期」）、同じならその名前"""
     bands = []
     for i, w in enumerate(weeks):
         key = phase_key(w["phase"])
         if bands and bands[-1][4] == key:
             bands[-1][1] += 1
             bands[-1][3] = i
+            bands[-1][5].add(phase_label(w["phase"]))
         else:
-            bands.append([phase_label(w["phase"]), 1, i, i, key])
-    return [tuple(b[:4]) for b in bands]
+            bands.append([phase_label(w["phase"]), 1, i, i, key, {phase_label(w["phase"])}])
+    out = []
+    for name, n, lo, hi, _, names in bands:
+        if len(names) > 1:
+            name = _base_name(name)
+        out.append((name, n, lo, hi))
+    return out
+
+
+def _week_span(weeks, lo, hi):
+    a, b = weeks[lo]["no"], weeks[hi]["no"]
+    return f"第{a}週" if a == b else f"第{a}〜{b}週"
 
 
 def current_week_index(weeks, start_date, today):
@@ -170,15 +189,20 @@ def hero_html(user_data, weeks, total_weeks, start_date, now_idx):
     phases = ""
     if weeks:
         cur = None if now_idx is None else now_idx
-        bar = "".join(
-            f'<i class="{"on" if cur is not None and lo <= cur <= hi else ""}" style="flex:{n}" title="{_e(name)}">{_e(name or "—")}</i>'
-            for name, n, lo, hi in phase_bands(weeks))
+        bands = phase_bands(weeks)
+        on = lambda lo, hi: cur is not None and lo <= cur <= hi
+        # 帯は色だけ（文字を入れると細い期で縦長に崩れる）。名前は下の一覧に出す
+        bar = "".join(f'<i class="{"on" if on(lo, hi) else ""}" style="flex:{n}"></i>' for name, n, lo, hi in bands)
+        rows = "".join(
+            f'<div class="r{" on" if on(lo, hi) else ""}"><span class="w">{_week_span(weeks, lo, hi)}</span>'
+            f'<span class="n">{_e(name or "—")}</span></div>'
+            for name, n, lo, hi in bands)
         now = ""
         if cur is not None:
             w = weeks[cur]
             label = f"第{w['no']}週" + (f"・{phase_label(w['phase'])}" if w["phase"] else "")
             now = f'<div class="sdt-label">いまは <b class="a">{_e(label)}</b></div>'
-        phases = f'<div class="sdt-phs"><div class="sdt-label">期分け</div><div class="sdt-pb">{bar}</div>{now}</div>'
+        phases = f'<div class="sdt-phs"><div class="sdt-label">期分け</div><div class="sdt-pb">{bar}</div><div class="sdt-pl">{rows}</div>{now}</div>'
     return f'{head}<div class="sdt-hero">{times}{phases}</div>'
 
 

@@ -910,5 +910,17 @@ def test_phase_bands_group_by_phase_number():
     names = ["Phase 1: 有酸素基盤期（GPP）"] * 3 + ["Phase 1: 有酸素基盤期（GPP）・回復週"] + \
             ["Phase 2: スピード持久力期（SPP）"] * 2 + ["Phase 3: 競技期"] + ["テーパー"]
     bands = rv.phase_bands([{"phase": n} for n in names])
-    assert bands == [("有酸素基盤期（GPP）", 4, 0, 3), ("スピード持久力期（SPP）", 2, 4, 5), ("競技期", 1, 6, 6), ("テーパー", 1, 7, 7)]
+    assert bands == [("有酸素基盤期", 4, 0, 3), ("スピード持久力期（SPP）", 2, 4, 5), ("競技期", 1, 6, 6), ("テーパー", 1, 7, 7)]
     assert rv.phase_bands([{"phase": "第1期 基盤"}, {"phase": "第1期：基盤（強化）"}])[0][1] == 2
+
+
+def test_phase_bands_group_by_base_name_real_ai_example():
+    """2026-12-05 テスト用アプリで実際にAIが返した期名（帯が縦長に崩れた例）"""
+    from src.ui import result_view as rv
+    names = ["GPP（一般的体力準備期）"] * 5 + ["SPP（専門的体力準備期）"] * 6 + \
+            ["競技期（レース特化・テーパリング初期）", "競技期（テーパリング中期）", "競技期（テーパリング後期・ピーキング）", "競技期（レース週・本番）"]
+    weeks = [{"phase": n, "no": i + 1} for i, n in enumerate(names)]
+    assert rv.phase_bands(weeks) == [("GPP（一般的体力準備期）", 5, 0, 4), ("SPP（専門的体力準備期）", 6, 5, 10), ("競技期", 4, 11, 14)]
+    html_ = rv.hero_html({"distance": "400m", "current_best": "64", "target_time": "60", "race_date": "2027-03-14"},
+                         weeks, 15, "2026年11月30日", 0)
+    assert "第1〜5週" in html_ and "第12〜15週" in html_ and "競技期" in html_
