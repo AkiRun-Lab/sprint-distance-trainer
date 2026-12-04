@@ -1,218 +1,78 @@
-/* SDT（Sprint & Distance Trainer）- Styles */
+@import url('https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=Noto+Sans+JP:wght@400;500;700&display=swap');
+/* SDT（Sprint & Distance Trainer）- Styles（v1.14 UI刷新・アクセント #FF8A7A） */
+[data-testid=stMainBlockContainer]{padding-top:3rem;padding-bottom:2rem}
 
-/* =============================================
-   ヘッダー
-============================================= */
-.sdt-hero {
-    background: linear-gradient(135deg, #1D4ED8 0%, #3B82F6 50%, #06B6D4 100%);
-    color: white;
-    padding: 2rem 1.5rem 1.5rem;
-    border-radius: 16px;
-    text-align: center;
-    margin-bottom: 1.5rem;
-    box-shadow: 0 8px 32px rgba(59, 130, 246, 0.3);
-}
+/* Cookie部品の枠が先頭に余白を作らないようにする（display:noneにすると読み書きが止まり得るため使わない） */
+[data-testid=stElementContainer]:has([data-testid=stCustomComponentV1]){position:absolute !important;height:0;overflow:hidden}
 
-.sdt-hero h1 {
-    font-size: clamp(1.8rem, 6vw, 2.6rem) !important;
-    font-weight: 800;
-    margin: 0 0 0.4rem 0;
-    letter-spacing: -0.5px;
-}
+/* ヘッダー・ステップ見出し・フッター */
+.sdt-title{text-align:center;margin:0 0 12px;font-family:'Noto Sans JP',sans-serif}
+.sdt-title .k{font-size:12px;font-weight:700;letter-spacing:.14em;color:#8B97A8}
+.sdt-title .h{font-size:32px;font-weight:700;line-height:1.3;color:#E8EDF3;margin:4px 0;word-break:keep-all}
+.sdt-title .s{font-size:14px;color:#C9D2DE}
+.sdt-title .v{font-size:12px;color:#8B97A8;margin-top:4px}
+.sdt-label{font-size:13px;color:#8B97A8;line-height:1.6}
+.sdt-step{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
+.sdt-step .n{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:50%;background:#FF8A7A;color:#0B0F17;font-family:'Barlow Semi Condensed',sans-serif;font-size:18px;font-weight:700}
+.sdt-step .t{font-size:19px;font-weight:700;color:#E8EDF3}
+.sdt-foot{text-align:center;padding:12px 0;font-family:'Noto Sans JP',sans-serif}
+.sdt-foot .bt{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin:8px 0 14px}
+a.sdt-link,a.sdt-link:visited{display:inline-flex;align-items:center;min-height:44px;padding:0 20px;border-radius:22px;border:1px solid #33415A;color:#E8EDF3 !important;font-size:14px;font-weight:700;text-decoration:none !important}
+a.sdt-link.on,a.sdt-link.on:visited{border-color:#FF8A7A;color:#FF8A7A !important}
 
-.sdt-hero .tagline {
-    font-size: 1rem;
-    opacity: 0.85;
-    margin: 0 0 0.5rem 0;
-}
+/* カード（st.container(key="sdt-card-...")） */
+[class*="st-key-sdt-card-"]{background:#131A24;border-radius:16px;padding:22px 26px;box-sizing:border-box;color:#E8EDF3;font-family:'Noto Sans JP',sans-serif}
+[class*="st-key-sdt-card-"] [data-testid=stMarkdownContainer]:has(> div){margin-bottom:0 !important}
+[class*="st-key-sdt-card-"] :is([data-baseweb=input],[data-baseweb=select] > div,[data-baseweb=textarea]){background:#0B0F17 !important;border-radius:12px}
+[class*="st-key-sdt-card-"] :is(input,textarea){font-size:16px}
+[class*="st-key-sdt-card-"] [data-testid=stDateInputField]{background:#0B0F17}
 
-.sdt-hero .version {
-    font-size: 0.8rem;
-    opacity: 0.6;
-}
+/* 種目の選択（セグメント）：選択中はアクセント色の地に暗い文字 */
+.st-key-distance_select button{min-height:44px;border-radius:12px;font-family:'Barlow Semi Condensed',sans-serif;font-size:17px;font-weight:700}
+.st-key-distance_select,.st-key-distance_select [data-testid='stButtonGroup']{width:100%!important;max-width:100%!important}.st-key-distance_select button[data-variant='segmented_control'] *{overflow:visible!important;text-overflow:clip!important}.st-key-distance_select [role='radiogroup']{display:flex!important;flex-wrap:nowrap!important;gap:6px;width:100%!important;max-width:100%!important}.st-key-distance_select button[data-variant='segmented_control']{flex:1 1 0;min-width:0;padding:10px 2px!important;border-radius:12px!important;background:#0B0F17;border:1px solid #33415A;color:#E8EDF3}.st-key-distance_select button[data-variant='segmented_control'] p{font-family:'Barlow Semi Condensed',sans-serif;font-weight:700;font-size:17px}.st-key-distance_select button[aria-checked='true']{background:#FF8A7A!important;border-color:#FF8A7A!important;color:#0B0F17!important}.st-key-distance_select button[aria-checked='true'] p{color:#0B0F17}[class*='st-key-sdt-card-'] [data-testid='stHorizontalBlock']{flex-wrap:nowrap;gap:10px}[class*='st-key-sdt-card-'] [data-testid='stColumn']{min-width:0;flex:1 1 0}
 
-/* =============================================
-   ステップインジケーター
-============================================= */
-.step-indicator {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 0;
-    margin: 1.5rem 0;
-}
+.st-key-distance_select button p{font-weight:700}
 
-.step-item {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 0.4rem;
-}
+/* プレビュー（計画の長さ・開始日・縮めるタイム） */
+.sdt-pv{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;background:#182130;border-radius:12px;padding:12px;margin-top:4px}
+.sdt-pv .num{font-family:'Barlow Semi Condensed','Noto Sans JP',sans-serif;font-variant-numeric:tabular-nums;font-weight:700;font-size:24px;line-height:1.2;white-space:nowrap;color:#E8EDF3}
+.sdt-pv .num.a1{font-size:34px;color:#FF8A7A}
+.sdt-pv .num small{font-size:12px;color:#8B97A8}
+.sdt-pv .num.a1 small{font-size:15px}
 
-.step-circle {
-    width: 36px;
-    height: 36px;
-    border-radius: 50%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-weight: 700;
-    font-size: 0.95rem;
-    border: 2px solid #334155;
-    background: #1E293B;
-    color: #64748B;
-    transition: all 0.3s ease;
-}
+/* 次へボタン */
+.st-key-sdt_next button{min-height:64px;border-radius:16px;border:0;background:#FF8A7A}
+.st-key-sdt_next button p{font-size:18px;font-weight:700;color:#0B0F17}
+.st-key-sdt_next button:hover{background:#FFB0A5}
 
-.step-circle.active {
-    background: #3B82F6;
-    border-color: #3B82F6;
-    color: white;
-    box-shadow: 0 0 16px rgba(59, 130, 246, 0.5);
-}
+/* ---- STEP2/3で使う旧部品（暗いテーマ用に色だけ調整） ---- */
+.step-indicator{display:flex;align-items:center;justify-content:center;gap:0;margin:1rem 0}
+.step-item{display:flex;flex-direction:column;align-items:center;gap:.4rem}
+.step-circle{width:36px;height:36px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:.95rem;border:2px solid #33415A;background:#131A24;color:#8B97A8;transition:all .3s ease}
+.step-circle.active{background:#FF8A7A;border-color:#FF8A7A;color:#0B0F17}
+.step-circle.done{background:#263142;border-color:#FF8A7A;color:#FF8A7A}
+.step-label{font-size:.75rem;color:#8B97A8;white-space:nowrap}
+.step-label.active{color:#FF8A7A;font-weight:600}
+.step-label.done{color:#C9D2DE}
+.step-connector{width:60px;height:2px;background:#33415A;margin-bottom:1.4rem}
+.step-connector.done{background:#FF8A7A}
 
-.step-circle.done {
-    background: #10B981;
-    border-color: #10B981;
-    color: white;
-}
+.distance-badge{display:inline-block;background:#FF8A7A;color:#0B0F17;padding:.3rem 1rem;border-radius:20px;font-weight:700;font-size:1.1rem;margin-bottom:.5rem}
+.section-title{font-size:1.2rem;font-weight:700;color:#FF8A7A;margin:1.5rem 0 1rem 0;padding-bottom:.5rem;border-bottom:2px solid #263142}
 
-.step-label {
-    font-size: 0.75rem;
-    color: #64748B;
-    white-space: nowrap;
-}
+.plan-summary{background:#131A24;color:#E8EDF3;padding:1.5rem;border-radius:16px;margin:1rem 0}
+.plan-summary h3{margin:0 0 1rem 0;font-size:1.1rem;color:#C9D2DE}
+.plan-summary .summary-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:.8rem;text-align:center}
+.plan-summary .summary-item{background:#182130;padding:.6rem;border-radius:12px}
+.plan-summary .summary-item .label{font-size:.75rem;color:#8B97A8;margin-bottom:.2rem}
+.plan-summary .summary-item .value{font-size:1.2rem;font-weight:700;color:#E8EDF3}
 
-.step-label.active {
-    color: #3B82F6;
-    font-weight: 600;
-}
+.info-box,.success-box{background:#131A24;border:1px solid #263142;padding:1rem;border-radius:0 8px 8px 0;margin:1rem 0;color:#C9D2DE;font-size:.9rem}
+.info-box{border-left:4px solid #FF8A7A}
+.success-box{border-left:4px solid #10B981}
 
-.step-label.done {
-    color: #10B981;
-}
-
-.step-connector {
-    width: 60px;
-    height: 2px;
-    background: #334155;
-    margin-bottom: 1.4rem;
-}
-
-.step-connector.done {
-    background: #10B981;
-}
-
-/* =============================================
-   距離バッジ
-============================================= */
-.distance-badge {
-    display: inline-block;
-    background: linear-gradient(135deg, #1D4ED8, #3B82F6);
-    color: white;
-    padding: 0.3rem 1rem;
-    border-radius: 20px;
-    font-weight: 700;
-    font-size: 1.1rem;
-    margin-bottom: 0.5rem;
-}
-
-/* =============================================
-   セクションタイトル
-============================================= */
-.section-title {
-    font-size: 1.2rem;
-    font-weight: 700;
-    color: #3B82F6;
-    margin: 1.5rem 0 1rem 0;
-    padding-bottom: 0.5rem;
-    border-bottom: 2px solid #1E293B;
-}
-
-/* =============================================
-   計画サマリーカード
-============================================= */
-.plan-summary {
-    background: linear-gradient(135deg, #1D4ED8 0%, #1E40AF 100%);
-    color: white;
-    padding: 1.5rem;
-    border-radius: 12px;
-    margin: 1rem 0;
-    box-shadow: 0 4px 16px rgba(29, 78, 216, 0.3);
-}
-
-.plan-summary h3 {
-    margin: 0 0 1rem 0;
-    font-size: 1.1rem;
-    opacity: 0.9;
-}
-
-.plan-summary .summary-grid {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 0.8rem;
-    text-align: center;
-}
-
-.plan-summary .summary-item {
-    background: rgba(255, 255, 255, 0.15);
-    padding: 0.6rem;
-    border-radius: 8px;
-}
-
-.plan-summary .summary-item .label {
-    font-size: 0.75rem;
-    opacity: 0.8;
-    margin-bottom: 0.2rem;
-}
-
-.plan-summary .summary-item .value {
-    font-size: 1.2rem;
-    font-weight: 700;
-}
-
-/* =============================================
-   情報ボックス
-============================================= */
-.info-box {
-    background: #0F172A;
-    border: 1px solid #1E293B;
-    border-left: 4px solid #3B82F6;
-    padding: 1rem;
-    border-radius: 0 8px 8px 0;
-    margin: 1rem 0;
-    color: #CBD5E1;
-    font-size: 0.9rem;
-}
-
-.success-box {
-    background: #0F172A;
-    border: 1px solid #1E293B;
-    border-left: 4px solid #10B981;
-    padding: 1rem;
-    border-radius: 0 8px 8px 0;
-    margin: 1rem 0;
-    color: #CBD5E1;
-    font-size: 0.9rem;
-}
-
-/* =============================================
-   フッター
-============================================= */
-.sdt-footer {
-    text-align: center;
-    color: #475569;
-    font-size: 0.85rem;
-    margin-top: 2rem;
-    padding-top: 1rem;
-    border-top: 1px solid #1E293B;
-}
-
-.sdt-footer a {
-    color: #3B82F6;
-    text-decoration: none;
-}
-
-.sdt-footer a:hover {
-    text-decoration: underline;
+@media (max-width:640px){
+.sdt-title .h{font-size:26px}
+[class*="st-key-sdt-card-"]{padding:18px}
+.plan-summary .summary-grid{grid-template-columns:repeat(2,1fr)}
 }

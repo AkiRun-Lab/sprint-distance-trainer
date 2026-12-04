@@ -6,7 +6,7 @@ Gemini・Cookie は必ず偽物に差し替える（APIは呼ばない・実キ�
 """
 import os
 import sys
-from datetime import datetime
+from datetime import date, datetime
 
 import google.genai
 import pytest
@@ -16,8 +16,10 @@ from streamlit.testing.v1 import AppTest
 APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, APP_DIR)
 
+import src.config  # noqa: E402
 import src.planner  # noqa: E402
 from src.config import DISTANCE_OPTIONS  # noqa: E402
+from src.ui import input_view  # noqa: E402
 
 PLAN_MD = "## 第1週　基礎期\n| 曜日 | 練習内容 |\n|---|---|\n| 6/15(月) | テスト用ジョグ |"
 
@@ -70,12 +72,12 @@ def button(at, label):
 
 
 def submit_step1(at, distance, nickname="テスト", best=None, target=None):
-    at.selectbox(key="distance_select").set_value(distance).run()
+    at.segmented_control(key="distance_select").set_value(distance).run()
     default_best, default_target = TIMES[distance]
-    at.text_input[0].set_value(nickname)
+    at.text_input(key="nickname_input").set_value(nickname)
     at.text_input(key="current_best_input").set_value(default_best if best is None else best)
     at.text_input(key="target_time_input").set_value(default_target if target is None else target)
-    button(at, "次へ → フォーム診断").click()
+    button(at, "次へ（フォーム診断）").click()
     return at.run()
 
 
@@ -83,10 +85,20 @@ def subheaders(at):
     return [s.value for s in at.subheader]
 
 
+def markdown_text(at):
+    return "\n".join(m.value for m in at.markdown)
+
+
+def on_step1(at):
+    """STEP 1 は st.subheader を使わず、カード内のステップ見出しで判別する"""
+    return at.session_state.step == 1 and "種目とタイム" in markdown_text(at)
+
+
 def test_initial_shows_step1(env):
     at = start()
     assert not at.exception
-    assert any("STEP 1" in s for s in subheaders(at))
+    assert on_step1(at)
+    assert "短距離・中距離" in markdown_text(at)
     assert not env
 
 
@@ -104,7 +116,7 @@ def test_step1_missing_required_stays(env):
     assert not at.exception
     assert at.session_state.step == 1
     assert len(at.error) == 3
-    assert any("STEP 1" in s for s in subheaders(at))
+    assert on_step1(at)
 
 
 def test_skip_diagnosis_generates_plan(env):
@@ -192,3 +204,90 @@ def test_extract_weekday():
     assert f("6/15(月)") == "月"
     assert f("6月15日(水)") == "水"
     assert f("なし") is None
+
+
+# ---------------- 入力プレビュー・タイム解釈・HTML部品 ----------------
+
+@pytest.fixture
+def fixed_app_now(monkeypatch):
+    """アプリ側（config）とplanner側のjst_nowを同じ固定日時にする"""
+    monkeypatch.setattr(src.config, "jst_now", lambda: FixedNow.now())
+    monkeypatch.setattr(src.planner, "jst_now", lambda: FixedNow.now())
+
+
+def preview_numbers(at):
+    """プレビューHTMLから (週数, 開始日表示, 縮めるタイム表示) を取り出す"""
+    html_ = next(m.value for m in at.markdown if m.value.startswith('<div class="sdt-pv"'))
+    import re
+    nums = re.findall(r'<div class="num[^"]*">(.*?)</div>', html_)
+    return [re.sub(r"<[^>]+>", "", n) for n in nums]
+
+
+def test_preview_matches_calculate_plan_weeks(env, fixed_app_now):
+    at = start()
+    at.date_input[0].set_value(date(2027, 3, 1)).run()
+    weeks, start_date = src.planner.calculate_plan_weeks("2027-03-01", "100m")
+    shown = preview_numbers(at)
+    assert (weeks, start_date) == (13, "2026年12月07日")
+    md, wd = input_view.format_start_date(start_date)
+    assert shown[0] == f"{weeks} 週"
+    assert shown[1] == f"{md}{wd}" == "12/7（月）"
+    assert shown[2] == "—"  # タイム未入力
+
+
+def test_preview_changes_with_distance_and_times(env, fixed_app_now):
+    at = start()
+    at.date_input[0].set_value(date(2026, 12, 20)).run()
+    shown_100 = preview_numbers(at)
+    # 100mの最短8週・レース週(12/14)の7週前=10/26 → 週数は min_weeks
+    assert shown_100[0] == "8 週" and shown_100[1] == "10/26（月）"
+    at.segmented_control(key="distance_select").set_value("1500m").run()
+    at.date_input[0].set_value(date(2026, 12, 20)).run()
+    shown_1500 = preview_numbers(at)
+    assert shown_1500[0] == "12 週" and shown_1500[1] == "9/28（月）"
+    assert shown_1500 != shown_100
+    expect = src.planner.calculate_plan_weeks("2026-12-20", "1500m")
+    assert shown_1500[0] == f"{expect[0]} 週"
+    # タイムを入れると縮めるタイムが出る
+    at.text_input(key="current_best_input").set_value("4:30.5")
+    at.text_input(key="target_time_input").set_value("4:20.0").run()
+    assert preview_numbers(at)[2] == "\u221210.5 秒"
+
+
+def test_step1_default_distance_is_first_option(env):
+    at = start()
+    assert at.session_state.distance_select == DISTANCE_OPTIONS[0]
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("12.5", 12.5), ("2:10.5", 130.5), ("2:10", 130.0), (" 4:30.5 ", 270.5),
+    ("１２．５", 12.5), ("0:59.9", 59.9),
+    ("", None), ("abc", None), ("2:75", None), ("-5", None), ("0", None),
+    ("1:2:3", None), ("2:", None), (":30", None), ("12.5.1", None), (None, None),
+])
+def test_parse_time_seconds(text, expected):
+    assert input_view.parse_time_seconds(text) == expected
+
+
+def test_diff_text():
+    assert input_view.diff_text("2:10.5", "2:05.0") == "\u22125.5 秒"
+    assert input_view.diff_text("12.5", "12.0") == "\u22120.5 秒"
+    assert input_view.diff_text("", "12.0") == "—"
+    assert input_view.diff_text("12.5", "x") == "—"
+    assert input_view.diff_text("12.0", "12.5") == "—"  # 目標のほうが遅い場合は縮まない
+
+
+def test_input_view_html_is_single_line_without_script():
+    parts = [
+        input_view.title_html(),
+        input_view.step_html(1, "種目 & タイム<x>", "任意"),
+        input_view.preview_html(13, "2026年12月07日", "\u22125.5 秒"),
+        input_view.preview_html(8, "2026年10月26日", "—"),
+        input_view.footer_html(2026),
+    ]
+    for h in parts:
+        assert "\n" not in h and "<script" not in h.lower()
+    assert "SPRINT &amp; DISTANCE TRAINER" in parts[0]
+    assert "種目 &amp; タイム&lt;x&gt;" in parts[1]
+    assert "13<small> 週</small>" in parts[2] and "12/7<small>（月）</small>" in parts[2]
+    assert "—" in parts[3]

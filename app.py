@@ -28,14 +28,14 @@ from src.analyzer import upload_video, analyze_form, cleanup_video, extract_scor
 from src.planner import calculate_plan_weeks, generate_plan
 from src.ui.components import (
     load_css,
-    render_header,
+    render_html,
     render_step_indicator,
     render_plan_summary,
     render_result,
     render_gear_cta,
     render_score_radar,
-    render_footer,
 )
+from src.ui.input_view import diff_text, footer_html, preview_html, step_html, title_html
 
 # =============================================
 # ページ設定
@@ -322,39 +322,35 @@ with st.sidebar:
 # ヘッダー
 # =============================================
 load_css()
-render_header()
-render_step_indicator(st.session_state.step)
+render_html(title_html())
+if st.session_state.step > 1:
+    render_step_indicator(st.session_state.step)
 
 # =============================================
 # STEP 1: 基本情報入力
 # =============================================
 if st.session_state.step == 1:
-    st.subheader("STEP 1　基本情報の入力")
+    # 種目は未選択にならないよう先頭（100m）を既定にする（セグメントは再クリックで未選択になり得る）
+    if st.session_state.get("distance_select") not in DISTANCE_OPTIONS:
+        st.session_state["distance_select"] = DISTANCE_OPTIONS[0]
 
-    # 距離選択はフォーム外に置いて変更時に即時反映させる
-    distance = st.selectbox(
-        "目標距離",
-        options=DISTANCE_OPTIONS,
-        format_func=lambda x: DISTANCE_CATEGORIES[x]["label"],
-        key="distance_select",
-    )
-    dist_info = DISTANCE_CATEGORIES[distance]
-
-    with st.form("basic_info_form"):
-        col1, col2 = st.columns(2)
-        with col1:
-            nickname = st.text_input("ニックネーム", placeholder="あきら")
-            age = st.number_input("年齢", min_value=10, max_value=100, value=30)
-        with col2:
-            gender = st.selectbox("性別", ["男性", "女性", "その他"])
-            training_days = st.selectbox("週練習日数", list(range(2, 8)), index=3)
-
+    with st.container(key="sdt-card-step1"):
+        render_html(step_html(1, "種目とタイム"))
+        # 種目・タイム・日付は form 外に置き、入力に応じてプレビューを即時更新する
+        distance = st.segmented_control(
+            "目標距離",
+            options=DISTANCE_OPTIONS,
+            selection_mode="single",
+            key="distance_select",
+            label_visibility="collapsed",
+        ) or DISTANCE_OPTIONS[0]
+        dist_info = DISTANCE_CATEGORIES[distance]
 
         time_placeholder = dist_info["time_format"].split("（")[1].rstrip("）")
         col3, col4 = st.columns(2)
         with col3:
             current_best = st.text_input(
-                "現在のベストタイム",
+                "現在のベスト",
                 placeholder=time_placeholder,
                 key="current_best_input",
             )
@@ -371,29 +367,36 @@ if st.session_state.step == 1:
             min_value=jst_now() + timedelta(days=1),
         )
 
-        st.markdown('練習レース・記録会 <span style="background-color: #1976D2; color: white; padding: 2px 8px; border-radius: 4px; font-size: 0.75rem; margin-left: 4px;">任意</span>', unsafe_allow_html=True)
+        # 計画生成時と同じ関数で週数・開始日を出す（自前で再計算しない）
+        preview_weeks, preview_start = calculate_plan_weeks(race_date.strftime("%Y-%m-%d"), distance)
+        render_html(preview_html(preview_weeks, preview_start, diff_text(current_best, target_time)))
+
+    with st.container(key="sdt-card-step2"):
+        render_html(step_html(2, "あなたについて"))
+        col1, col2 = st.columns(2)
+        with col1:
+            nickname = st.text_input("ニックネーム", placeholder="あきら", key="nickname_input")
+            gender = st.selectbox("性別", ["男性", "女性", "その他"])
+        with col2:
+            age = st.number_input("年齢", min_value=10, max_value=100, value=30)
+            training_days = st.selectbox("週練習日数", list(range(2, 8)), index=3)
+        has_track = st.toggle("トラック（競技場）が使える")
+        has_gym = st.toggle("ウェイトジムが使える")
+
+    with st.container(key="sdt-card-step3"):
+        render_html(step_html(3, "練習レース・要望", "任意"))
         practice_races = st.text_area(
             "練習レース・記録会",
             placeholder="例: 6/1 春季記録会（400m）\n6/15 招待記録会（800m）",
-            height=80,
-            label_visibility="collapsed",
+            height=100,
         )
-
-        col5, col6 = st.columns(2)
-        with col5:
-            has_track = st.checkbox("トラック（競技場）が使える")
-        with col6:
-            has_gym = st.checkbox("ウェイトジムが使える")
-
-        st.markdown('要望・注意事項 <span style="background-color: #1976D2; color: white; padding: 2px 8px; border-radius: 4px; font-size: 0.75rem; margin-left: 4px;">任意</span>', unsafe_allow_html=True)
         concerns = st.text_area(
             "要望・注意事項",
             placeholder="例1：左膝に違和感がある、朝練ができない\n例2：400m、800mにも取り組みたい",
-            height=80,
-            label_visibility="collapsed",
+            height=120,
         )
 
-        submitted = st.form_submit_button("次へ → フォーム診断", width="stretch")
+    submitted = st.button("次へ（フォーム診断）", type="primary", key="sdt_next", width="stretch")
 
     if submitted:
         errors = []
@@ -655,4 +658,4 @@ elif st.session_state.step == 3:
 # =============================================
 # フッター
 # =============================================
-render_footer()
+render_html(footer_html(jst_now().year))

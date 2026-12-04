@@ -139,6 +139,11 @@ def load_css() -> None:
             st.markdown(f"<style>{f.read()}</style>", unsafe_allow_html=True)
 
 
+def render_html(markup: str) -> None:
+    """1行のHTMLを描画する（改行や字下げを入れるとMarkdownのコードブロックになる）"""
+    st.markdown(markup, unsafe_allow_html=True)
+
+
 def render_header() -> None:
     st.markdown(f"""
 <div class="sdt-hero">
