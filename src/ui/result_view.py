@@ -213,20 +213,20 @@ def cta_html(weakness):
 
 
 def supplement_blocks(plan_data):
-    """導入・フェーズ構成・注意事項・コーチより（週メニュー以外の本文）。(見出し, 本文)の一覧"""
+    """ねらい・各期の内容・注意事項・コーチより（週メニュー以外の本文）。(見出し, 本文)の一覧。本文の改行はMarkdownの改行に変換"""
     if not isinstance(plan_data, dict):
         return []
     out = []
-    for key, title in (("introduction", "コーチより（導入）"), ("phase_overview", "フェーズ構成")):
+    for key, title in (("introduction", "この計画のねらい"), ("phase_overview", "各期の内容")):
         v = _text(plan_data.get(key))
         if v:
-            out.append((title, v))
+            out.append((title, v.replace("\n", "  \n")))
     pre = plan_data.get("precautions")
     if isinstance(pre, list) and any(_text(p) for p in pre):
         out.append(("注意事項", "\n".join(f"- {_text(p)}" for p in pre if _text(p))))
     v = _text(plan_data.get("coach_message"))
     if v:
-        out.append(("コーチより", v))
+        out.append(("コーチより", v.replace("\n", "  \n")))
     return out
 
 

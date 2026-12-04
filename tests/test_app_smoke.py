@@ -748,7 +748,7 @@ def test_cta_shows_associate_note_and_weakness_list(diag, with_data, monkeypatch
     assert "おすすめリストを見る（Amazon）›" in html_
     # 診断カード：スコアと全文（展開欄）、総合の導線文は出さない
     assert html_.count('class="sdt-score') == 5 and "診断の全文は計画の画面で確認できます" not in html_
-    assert [e.label for e in at.expander] == ["診断の全文を読む", "計画の補足（導入・注意事項・コーチより）"]
+    assert [e.label for e in at.expander] == ["診断の全文を読む", "計画の補足（ねらい・各期の内容・注意事項）"]
     assert "接地は良好です" in at.expander[0].markdown[0].value
 
 
@@ -845,3 +845,11 @@ def test_old_ui_parts_removed():
         assert not hasattr(c, name)
     with open(os.path.join(APP_DIR, "requirements.txt"), encoding="utf-8") as f:
         assert "plotly" not in f.read()
+
+
+def test_supplement_titles_and_line_breaks():
+    from src.ui import result_view as rv
+    blocks = rv.supplement_blocks({"introduction": "ねらい", "phase_overview": "第1〜7週 基盤\n第8〜13週 スピード",
+                                   "precautions": ["休養を入れる"], "coach_message": "がんばりましょう"})
+    assert [t for t, _ in blocks] == ["この計画のねらい", "各期の内容", "注意事項", "コーチより"]
+    assert blocks[1][1] == "第1〜7週 基盤  \n第8〜13週 スピード"

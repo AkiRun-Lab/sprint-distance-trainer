@@ -313,9 +313,9 @@ def render_step3():
                 render_html(races)
         extra = rv.supplement_blocks(ss.plan_data)
         if extra:
-            with st.expander("計画の補足（導入・注意事項・コーチより）", expanded=False):
+            with st.expander("計画の補足（ねらい・各期の内容・注意事項）", expanded=False):
                 for title, body in extra:
-                    st.markdown(f"##### {title}\n\n{body}")
+                    st.markdown(f"###### {title}\n\n{body}")
     else:
         render_result(ss.training_plan)
 
