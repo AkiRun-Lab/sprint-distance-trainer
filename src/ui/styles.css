@@ -76,3 +76,4 @@ a.sdt-link.on,a.sdt-link.on:visited{border-color:#FF8A7A;color:#FF8A7A !importan
 [class*="st-key-sdt-card-"]{padding:18px}
 .plan-summary .summary-grid{grid-template-columns:repeat(2,1fr)}
 }
+.sdt-pv .num small.wk{display:block;font-size:13px;line-height:1.3;margin-top:2px}

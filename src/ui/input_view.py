@@ -74,7 +74,7 @@ def start_html(start_date, today=None):
         d = datetime.strptime(start_date, "%Y年%m月%d日").date()
         t = today.date() if isinstance(today, datetime) else today
         if d == t - timedelta(days=t.weekday()):
-            return f'今週<small>（{_e(md)}〜）</small>'
+            return f'今週<small class="wk">（{_e(md)}〜）</small>'
     return f'{_e(md)}<small>{_e(wd)}</small>'
 
 

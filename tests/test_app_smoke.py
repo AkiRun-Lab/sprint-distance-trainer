@@ -296,7 +296,7 @@ def test_input_view_html_is_single_line_without_script():
 def test_start_html_this_week_label():
     from datetime import date
     sat = date(2026, 12, 5)
-    assert input_view.start_html("2026年11月30日", sat) == "今週<small>（11/30〜）</small>"
+    assert input_view.start_html("2026年11月30日", sat) == "今週<small class=\"wk\">（11/30〜）</small>"
     assert input_view.start_html("2026年12月07日", sat) == "12/7<small>（月）</small>"
     assert input_view.start_html("2026年11月23日", sat) == "11/23<small>（月）</small>"  # 先週以前は日付のまま
     assert input_view.start_html("2026年11月30日") == "11/30<small>（月）</small>"  # today省略時は従来表示
