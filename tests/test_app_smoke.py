@@ -4,6 +4,7 @@ SDT スモークテスト（Streamlit AppTest）と planner 単体テスト
 Gemini・Cookie は必ず偽物に差し替える（APIは呼ばない・実キーも読まない）。
 実行: python -m pytest tests -q
 """
+import json
 import os
 import sys
 from datetime import date, datetime
@@ -52,7 +53,8 @@ def env(monkeypatch):
     monkeypatch.setattr(streamlit_cookies_controller, "CookieController", FakeCookies)
 
     def fake_generate_plan(api_key, user_data, form_diagnosis, total_weeks, start_date,
-                           result_container, error_container, progress_state, start_with_fallback=False):
+                           result_container, error_container, progress_state, start_with_fallback=False,
+                           data_container=None):
         calls.append(("generate_plan", user_data, form_diagnosis))
         result_container.append(PLAN_MD)
 
@@ -132,7 +134,8 @@ def test_skip_diagnosis_generates_plan(env):
     assert [c[0] for c in env] == ["generate_plan"]
     assert env[0][2] is None  # 診断なし
     assert at.session_state.step == 3
-    assert any("STEP 3" in s for s in subheaders(at))
+    assert not any("STEP 3" in s for s in subheaders(at))  # 旧見出しは廃止（フォールバックは「トレーニング計画」）
+    assert "トレーニング計画" in subheaders(at)
     assert "テスト用ジョグ" in "\n".join(m.value for m in at.markdown)
     assert at.download_button
 
@@ -413,7 +416,8 @@ def test_fallback_notes_do_not_name_model(env, diag, monkeypatch):
     diag.fallback = True
 
     def fb_plan(api_key, user_data, form_diagnosis, total_weeks, start_date,
-                result_container, error_container, progress_state, start_with_fallback=False):
+                result_container, error_container, progress_state, start_with_fallback=False,
+               data_container=None):
         assert start_with_fallback  # 診断が代替モデルだったので計画も代替から始める
         progress_state["fallback"] = True
         result_container.append(PLAN_MD)
@@ -532,3 +536,312 @@ def test_diag_running_screen_steps(env):
 def test_streamlit_config_has_max_upload_size():
     with open(os.path.join(APP_DIR, ".streamlit", "config.toml"), encoding="utf-8") as f:
         assert re.search(r"(?m)^maxUploadSize\s*=\s*200\s*$", f.read())
+
+
+# ---------------- STEP 3：結果画面（週カード・期分け・CTA・保存） ----------------
+
+import src.ui.result_view as rv  # noqa: E402
+
+AFFILIATE = "Amazonアソシエイトを利用しています"
+
+
+def sample_plan_data(weeks=3):
+    """AIの表記揺れ込みのJSON。1週目：通常・完全日付・和式日付、2週目：week が文字列・強度の揺れ、3週目以降：欠落"""
+    sched = [
+        {"week": 1, "phase": "有酸素基盤", "weekly_summary": "週まとめ1", "days": [
+            {"date": "月", "menu": "休養", "detail": "", "intensity": ""},
+            {"date": "2026-06-18(木)", "menu": "インターバル", "detail": "400m×6", "intensity": "高強度",
+             "rest": "3分", "advice": "腕振り（フォーム改善：腕振り）"},
+            {"date": "6月20日(土)", "menu": "流し", "detail": "100m×6", "intensity": "70-80%"},
+            {"date": "日", "menu": "ロングジョグ", "detail": "60分", "intensity": "低"},
+        ]},
+        {"week": "2", "phase": "有酸素基盤", "days": [
+            {"date": "6/15(火)", "menu": "テンポ走", "detail": "3km", "intensity": "中強度"},
+            {"date": "水", "menu": "補強", "detail": "ランジ", "intensity": "軽め"},
+        ]},
+    ]
+    for n in range(3, weeks + 1):
+        sched.append({"phase": "競技期", "days": [{"date": "土", "menu": f"第{n}週のレース練習", "intensity": "最大"}]})
+    return {"introduction": "導入文", "phase_overview": "3フェーズ", "weekly_schedules": sched,
+            "precautions": ["注意A"], "coach_message": "応援しています"}
+
+
+@pytest.fixture
+def with_data(env, monkeypatch):
+    """計画生成の偽物が plan_data も返す。固定日時は 2026-12-09（水）。戻り値は呼び出し記録の dict"""
+    monkeypatch.setattr(src.config, "jst_now", lambda: FixedNow.now())
+    monkeypatch.setattr(src.planner, "jst_now", lambda: FixedNow.now())
+    info = {"data": sample_plan_data(), "md": None}
+
+    def fake(api_key, user_data, form_diagnosis, total_weeks, start_date, result_container, error_container,
+             progress_state, start_with_fallback=False, data_container=None):
+        try:
+            info["md"] = src.planner._plan_json_to_markdown(info["data"], start_date, user_data.get("practice_races", ""))
+        except Exception:
+            info["md"] = PLAN_MD  # 壊れたJSONでも本物の planner は Markdown 変換できた体にする（表示側の確認用）
+        if info.get("md_override"):
+            info["md"] = info["md_override"]
+        if info.get("fallback"):
+            progress_state["fallback"] = True
+        result_container.append(info["md"])
+        if data_container is not None and info["data"] is not None:
+            data_container.append(info["data"])
+
+    monkeypatch.setattr(src.planner, "generate_plan", fake)
+    return info
+
+
+def result_page(at_distance="800m", race="2027-03-01"):
+    at = start()
+    at.segmented_control(key="distance_select").set_value(at_distance).run()
+    at.date_input[0].set_value(date.fromisoformat(race)).run()
+    at.text_input(key="nickname_input").set_value("テスト")
+    at.text_input(key="current_best_input").set_value("2:10.5")
+    at.text_input(key="target_time_input").set_value("2:05.0")
+    button(at, "次へ（フォーム診断）").click()
+    at.run()
+    button(at, SKIP).click()
+    return at.run()
+
+
+def week_titles(at):
+    return re.findall(r'class="t" role="heading" aria-level="3">(.*?)</span>', markdown_text(at))
+
+
+def test_plan_data_shows_week_cards(with_data):
+    at = result_page()
+    assert not at.exception and not at.error
+    html_ = markdown_text(at)
+    assert at.session_state.plan_data == with_data["data"]
+    assert "トレーニング計画" not in subheaders(at) and not any("STEP" in x for x in subheaders(at))  # 旧見出し・Markdown全文は出ない
+    assert "有酸素基盤" in html_ and 'class="sdt-pb"' in html_  # 期分けの帯
+    assert "800m 計画" in html_ and 'class="sdt-num big">2:05.0' in html_
+    assert "13週 ｜ 12/7（月） 〜 3/1（月）" in html_
+    assert 'class="sdt-lv hi">高' in html_
+    assert "sdt-dy rest" in html_ and "sdt-dy pt" in html_
+    assert week_titles(at) == ["第1週　有酸素基盤"]
+    assert "週まとめ1" in html_ and "ポイント練習 1回" in html_ and "12/7〜12/13" in html_
+    assert "休憩" in html_ and "3分" in html_ and "（フォーム改善：腕振り）" in html_
+    assert not any("テスト用ジョグ" in m.value for m in at.markdown)  # Markdown全文表示ではない
+    assert at.download_button
+
+
+def test_intensity_chips_normalized(with_data):
+    html_ = markdown_text(result_page())
+    chips = re.findall(r'<span class="sdt-lv (lo|mid|hi)">(.)</span>', html_)
+    assert chips == [("hi", "高"), ("mid", "中"), ("lo", "低")]  # 休養日は強度なし
+    assert [rv.normalize_intensity(x) for x in ("高強度", "低強度", "中強度", "軽め", "レースペース", "中〜高", "95%", "70-80%", "60%", "", None, "不明")] == \
+        ["高", "低", "中", "低", "高", "中", "高", "中", "低", "", "", ""]
+
+
+def test_week_switch_by_number_and_prev_next(with_data):
+    at = result_page()
+    assert week_titles(at) == ["第1週　有酸素基盤"]
+    assert [b.label for b in at.button if b.key and b.key.startswith("sdt_wk")][:3] == ["1", "2", "3"]
+    assert button(at, "‹ 前の週").disabled
+    button(at, "次の週 ›").click()
+    at.run()
+    assert week_titles(at) == ["第2週　有酸素基盤"] and "テンポ走" in markdown_text(at)
+    button(at, "次の週 ›").click()
+    at.run()
+    assert week_titles(at) == ["第3週　競技期"] and button(at, "次の週 ›").disabled
+    button(at, "‹ 前の週").click()
+    at.run()
+    assert week_titles(at) == ["第2週　有酸素基盤"]
+    next(b for b in at.button if b.key and b.key.endswith("_0") and b.key.startswith("sdt_wk")).click()
+    at.run()
+    assert week_titles(at) == ["第1週　有酸素基盤"] and "インターバル" in markdown_text(at)
+
+
+def test_week_dates_match_markdown(with_data):
+    """週カードの日付は _plan_json_to_markdown の日付と全日一致（表記揺れ・week文字列込み）"""
+    data = sample_plan_data(weeks=5)
+    start_date = "2026年12月07日"
+    md = src.planner._plan_json_to_markdown(data, start_date)
+    weeks = rv.build_weeks(data, start_date)
+    assert len(weeks) == 5
+    md_rows = re.findall(r"^## 第(\d+)週|^\| (\d+/\d+)\((.)\) \| (.*?) \|", md, re.M)
+    expected, cur = [], None
+    for wk, dt, wd, menu in md_rows:
+        if wk:
+            cur = int(wk)
+        else:
+            expected.append((cur, dt, wd, menu))
+    shown = [(w["no"], d["date"], d["wd"], d["menu"]) for w in weeks for d in w["days"]]
+    assert shown == expected and len(shown) == 9
+    assert ("2", "12/15", "火") == (str(shown[4][0]), shown[4][1], shown[4][2])
+    # 週の見出しの範囲は月曜〜日曜
+    assert [w["range"] for w in weeks][:2] == ["12/7〜12/13", "12/14〜12/20"]
+
+
+def test_plan_data_none_falls_back_to_markdown(with_data):
+    with_data["data"] = None  # JSONを解析できなかった（data_containerに入らない）
+    at = result_page()
+    assert not at.exception
+    assert at.session_state.plan_data is None
+    assert "トレーニング計画" in subheaders(at)
+    assert not at.session_state.plan_data and 'class="sdt-pb"' not in markdown_text(at)
+    assert AFFILIATE in markdown_text(at) and at.download_button
+
+
+def test_broken_plan_data_falls_back(with_data):
+    with_data["data"] = {"weekly_schedules": "壊れている"}
+    at = result_page()
+    assert not at.exception and "トレーニング計画" in subheaders(at)
+    with_data["data"] = {"weekly_schedules": [{"phase": "x", "days": []}, 5]}
+    assert rv.build_weeks(with_data["data"], "2026年12月07日") == []
+    assert rv.build_weeks(None, "2026年12月07日") == [] and rv.build_weeks([], "2026年12月07日") == []
+
+
+@pytest.mark.parametrize("now,expected", [
+    (datetime(2026, 12, 6, 23, 0), None),             # 開始(12/7)の前日
+    (datetime(2026, 12, 7, 0, 0), 0),                 # 開始日の朝
+    (datetime(2026, 12, 13, 23, 59), 0),
+    (datetime(2026, 12, 14, 8, 0), 1),
+    (datetime(2026, 12, 20, 12, 0), 1),
+    (datetime(2026, 12, 21, 0, 0), 2),                # 3週計画の最終週
+    (datetime(2026, 12, 27, 23, 0), 2),
+    (datetime(2026, 12, 28, 0, 0), None),             # 計画期間のあと
+])
+def test_current_week_index(now, expected):
+    weeks = rv.build_weeks(sample_plan_data(3), "2026年12月07日")
+    assert rv.current_week_index(weeks, "2026年12月07日", now) == expected
+    assert rv.current_week_index([], "2026年12月07日", now) is None
+
+
+def test_now_week_shown_only_within_period(with_data, monkeypatch):
+    at = result_page()  # 固定日時 12/9（水）＝開始週の中
+    html_ = markdown_text(at)
+    assert "いまは" in html_ and "第1週・有酸素基盤" in html_
+    assert [b.key for b in at.button if b.key and b.key.startswith("sdt_wkc_")] == ["sdt_wkc_0"]
+    # 期間前（レースが遠く計画が来週から…ではなく、今日を開始前に動かす）
+    monkeypatch.setattr(src.config, "jst_now", lambda: datetime(2026, 12, 6, 12, 0))
+    at.run()
+    html_ = markdown_text(at)
+    assert "いまは" not in html_ and not [b for b in at.button if b.key and b.key.startswith("sdt_wkc_")]
+    assert week_titles(at) == ["第1週　有酸素基盤"]  # 既定は第1週（選択済みのため変わらない）
+
+
+def test_default_week_is_current_week(with_data, monkeypatch):
+    # 計画の2週目（12/14〜）の最中に結果を開くと、既定で第2週
+    monkeypatch.setattr(src.config, "jst_now", lambda: datetime(2026, 12, 16, 12, 0))
+    at = result_page()
+    # 週数は planner 側の日時（固定 12/9）で決まるが、表示側の「いま」は 12/16
+    assert "いまは" in markdown_text(at) and week_titles(at) == ["第2週　有酸素基盤"]
+
+
+def test_cta_shows_associate_note_and_weakness_list(diag, with_data, monkeypatch):
+    at = start()
+    at.segmented_control(key="distance_select").set_value("800m").run()
+    at.text_input(key="nickname_input").set_value("テスト")
+    at.text_input(key="current_best_input").set_value("2:10.5")
+    at.text_input(key="target_time_input").set_value("2:05.0")
+    button(at, "次へ（フォーム診断）").click()
+    at.run()
+    at = diagnose(at)
+    button(at, MAKE).click()
+    at.run()
+    html_ = markdown_text(at)
+    assert not at.exception
+    assert AFFILIATE in html_ and 'rel="noopener noreferrer sponsored"' in html_
+    assert src.config.WEAKNESS_CTA_VARIANTS["glute_core"]["url"] in html_  # 診断の弱点に対応するリスト
+    assert "おすすめリストを見る（Amazon）›" in html_
+    # 診断カード：スコアと全文（展開欄）、総合の導線文は出さない
+    assert html_.count('class="sdt-score') == 5 and "診断の全文は計画の画面で確認できます" not in html_
+    assert [e.label for e in at.expander] == ["診断の全文を読む", "計画の補足（導入・注意事項・コーチより）"]
+    assert "接地は良好です" in at.expander[0].markdown[0].value
+
+
+def test_download_content_unchanged(diag, with_data):
+    diag.fallback = True
+    at = start()
+    at.segmented_control(key="distance_select").set_value("800m").run()
+    at.text_input(key="nickname_input").set_value("テスト")
+    at.text_input(key="current_best_input").set_value("2:10.5")
+    at.text_input(key="target_time_input").set_value("2:05.0")
+    button(at, "次へ（フォーム診断）").click()
+    at.run()
+    at = diagnose(at)
+
+    with_data["md_override"], with_data["fallback"] = PLAN_MD, True
+    button(at, MAKE).click()
+    at.run()
+    assert not at.exception
+    ss = at.session_state
+    body = ss.form_diagnosis
+    expected = (
+        "> ※ APIの混雑のため、代替モデルで計画を作成しました。\n\n" + PLAN_MD
+        + "\n\n---\n\n## フォーム診断結果\n"
+        + "\n> ※ APIの混雑のため、代替モデルで診断しました。\n"
+        + "\n## 診断スコア\n\n| 項目 | スコア |\n|---|---|\n"
+        + "| 接地 | 7 |\n| 骨盤・体幹 | 6 |\n| 腕振り | 8 |\n| 股関節伸展 | 5 |\n| 上下動 | 8 |\n"
+        + "| **総合スコア** | **6.8** |\n\n---\n"
+        + "\n" + body
+    )
+    got = rv.build_download(ss.training_plan, "※ APIの混雑のため、代替モデルで計画を作成しました。", True, body, ss.form_scores,
+                            "※ APIの混雑のため、代替モデルで診断しました。", True)
+    assert got == expected
+    assert ss.plan_used_fallback and ss.plan_data == with_data["data"]
+
+
+def test_download_without_diagnosis_is_plan_only():
+    assert rv.build_download(PLAN_MD, "n", False, None, None, "f", False) == PLAN_MD
+
+
+def test_practice_races_shown_when_entered(with_data):
+    at = start()
+    at.segmented_control(key="distance_select").set_value("800m").run()
+    at.text_input(key="nickname_input").set_value("テスト")
+    at.text_input(key="current_best_input").set_value("2:10.5")
+    at.text_input(key="target_time_input").set_value("2:05.0")
+    at.text_area[0].set_value("6/1 春季記録会（800m）\n6/15 招待記録会")
+    button(at, "次へ（フォーム診断）").click()
+    at.run()
+    button(at, SKIP).click()
+    at.run()
+    html_ = markdown_text(at)
+    assert "練習レース・記録会" in html_ and "6/1 春季記録会（800m）<br>6/15 招待記録会" in html_
+    assert "練習レース・記録会" not in markdown_text(result_page())
+
+
+def test_restart_clears_plan_data(with_data):
+    at = result_page()
+    button(at, "最初からやり直す").click()
+    at.run()
+    assert not at.exception and at.session_state.step == 1
+    assert at.session_state.plan_data is None and "sdt_week" not in at.session_state
+
+
+def test_planner_returns_plan_data_only_on_parse_success(monkeypatch):
+    """generate_plan の data_container：JSONを解析できたときだけ dict が入る（日付計算・Markdownは従来どおり）"""
+    class Resp:
+        def __init__(self, text):
+            self.text = text
+    texts = iter([json.dumps(sample_plan_data(2)), "not json"])
+
+    class Models:
+        def generate_content(self, **kw):
+            return Resp(next(texts))
+
+    class Client:
+        models = Models()
+
+    monkeypatch.setattr(src.planner.genai, "Client", lambda **k: Client())
+    monkeypatch.setattr(src.planner.time, "sleep", lambda s: None)
+    ud = {"distance": "800m", "nickname": "t", "age": 30, "gender": "男性", "training_days": 5, "current_best": "2:10.5",
+          "target_time": "2:05.0", "race_date": "2027-03-01", "has_track": True, "has_gym": False, "concerns": ""}
+    res, err, data = [], [], []
+    src.planner.generate_plan("k", ud, None, 2, "2026年12月07日", res, err, None, False, data)
+    assert not err and data and data[0]["weekly_schedules"][0]["phase"] == "有酸素基盤"
+    assert res[0] == src.planner._plan_json_to_markdown(data[0], "2026年12月07日", "")
+    res, err, data = [], [], []
+    src.planner.generate_plan("k", ud, None, 2, "2026年12月07日", res, err, None, False, data)
+    assert err and not res and not data
+
+
+def test_old_ui_parts_removed():
+    import src.ui.components as c
+    for name in ("render_score_radar", "render_header", "render_footer", "render_plan_summary", "render_step_indicator", "render_gear_cta"):
+        assert not hasattr(c, name)
+    with open(os.path.join(APP_DIR, "requirements.txt"), encoding="utf-8") as f:
+        assert "plotly" not in f.read()

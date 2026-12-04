@@ -236,6 +236,7 @@ def _attempt_generate_plan(
     practice_races: str,
     max_attempts: int,
     progress_state: Optional[dict],
+    data_container: Optional[list] = None,
 ) -> tuple[Optional[str], Optional[str]]:
     """指定モデルで最大 max_attempts 回まで計画生成を試行する（内部ヘルパー）。
 
@@ -283,6 +284,9 @@ def _attempt_generate_plan(
                     raise ValueError("MAX_TOKENS: 計画が長すぎて出力が途中で切れました")
                 raise
             markdown = _plan_json_to_markdown(plan_data, start_date, practice_races)
+            # 表示用にAIが返したJSONをそのまま渡す（日付計算・Markdown変換には影響しない）
+            if data_container is not None:
+                data_container.append(plan_data)
             return markdown, None
 
         except Exception as e:
@@ -316,6 +320,7 @@ def generate_plan(
     error_container: list,
     progress_state: Optional[dict] = None,
     start_with_fallback: bool = False,
+    data_container: Optional[list] = None,
 ) -> None:
     """トレーニング計画を生成してresult_containerに格納する（スレッド実行用）
 
@@ -340,6 +345,8 @@ def generate_plan(
         progress_state:   呼び出し側と共有する進捗辞書。各ステージ開始時に
                           "fallback"（代替モデルで試行中か）をセットする。不要ならNone
         start_with_fallback: Trueなら代替モデルから開始し、503で尽きたらプライマリへ切り替える
+        data_container:   指定時、JSONを解析できて成功したときだけ [plan_data(dict)] を格納する
+                          （画面表示用。result_container への Markdown 追加は従来どおり）
     """
     client = genai.Client(api_key=api_key)
     prompt = build_plan_prompt(user_data, form_diagnosis, total_weeks, start_date)
@@ -364,7 +371,7 @@ def generate_plan(
             progress_state["fallback"] = (model == GEMINI_ANALYZER_FALLBACK_MODEL)
         markdown, last_error = _attempt_generate_plan(
             client, model, prompt, total_weeks, start_date, practice_races,
-            max_attempts, progress_state,
+            max_attempts, progress_state, data_container,
         )
         if markdown is not None:
             result_container.append(markdown)

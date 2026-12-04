@@ -18,22 +18,14 @@ from src.config import (
     MAX_VIDEO_SIZE_MB,
     MAX_DIAGNOSES_PER_SESSION,
     MAX_PLAN_GENERATIONS_PER_SESSION,
-    SCORE_ITEMS,
     ANALYZE_EXPECTED_SEC,
     RETRY_503_MAX_ATTEMPTS,
     jst_now,
 )
 from src.job import ANALYZE, DiagnosisJob, PlanJob
 from src.planner import calculate_plan_weeks
-from src.ui.components import (
-    load_css,
-    render_html,
-    render_step_indicator,
-    render_plan_summary,
-    render_result,
-    render_gear_cta,
-    render_score_radar,
-)
+from src.ui import result_view as rv
+from src.ui.components import load_css, render_html, render_result
 from src.ui.input_view import (
     diag_progress_html, diff_text, footer_html, plan_progress_html, preview_html,
     quota_html, scores_html, step_html, title_html,
@@ -182,6 +174,8 @@ def render_plan_running(slot):
         ss.plan_error = "計画の生成に時間がかかりすぎています。時間をおいて再試行してください。"
     elif job.result:
         ss.training_plan = job.result
+        ss.plan_data = job.result_data
+        ss.pop("sdt_week", None)
         ss.plan_count += 1
         ss.plan_used_fallback = job.used_fallback
         ss.cookie_write_pending = True
@@ -243,6 +237,120 @@ def render_step2():
 
 
 # =============================================
+# STEP 3: 結果（計画の表示）
+# =============================================
+def _select_week(pos):
+    st.session_state.sdt_week = pos
+
+
+def render_week_card(weeks, now_idx):
+    """週番号・前後ボタンで週を選び、その週のメニューを日ごとに表示する"""
+    ss = st.session_state
+    last = len(weeks) - 1
+    if not isinstance(ss.get("sdt_week"), int) or not 0 <= ss.sdt_week <= last:
+        ss.sdt_week = now_idx if now_idx is not None else 0
+    pos = ss.sdt_week
+    with st.container(key="sdt-card-week"):
+        render_html('<div class="sdt-head"><span class="sdt-h2" role="heading" aria-level="2">週ごとのメニュー</span>'
+                    '<span class="sdt-label">番号を押すと、その週を表示します</span></div>')
+        with st.container(key="sdt-weeks", horizontal=True):
+            for i, w in enumerate(weeks):
+                prefix = "sdt_wkc_" if i == now_idx else "sdt_wk_"
+                st.button(str(w["no"]), key=f"{prefix}{i}", on_click=_select_week, args=(i,),
+                          type="primary" if i == pos else "secondary")
+        render_html(rv.week_head_html(weeks[pos]) + rv.week_body_html(weeks[pos]))
+        col_prev, col_next = st.columns(2)
+        with col_prev:
+            st.button("‹ 前の週", key="sdt_prev_week", disabled=pos == 0, on_click=_select_week, args=(pos - 1,), width="stretch")
+        with col_next:
+            st.button("次の週 ›", key="sdt_next_week", disabled=pos == last, on_click=_select_week, args=(pos + 1,), width="stretch")
+
+
+def render_step3():
+    ss = st.session_state
+    user_data = ss.user_data
+    total_weeks, start_date = calculate_plan_weeks(user_data["race_date"], user_data["distance"])
+    plan_limit_reached = ss.plan_count >= MAX_PLAN_GENERATIONS_PER_SESSION and not ss.is_admin
+
+    if not ss.training_plan:
+        if not plan_limit_reached:
+            # 作成中画面は STEP 2 側に集約（ジョブを始めて STEP 2 の描画に任せる）
+            st.button("トレーニング計画を生成する", type="primary", width="stretch",
+                      on_click=start_plan, args=(True,))
+        else:
+            st.warning(f"1日あたりの計画生成は{MAX_PLAN_GENERATIONS_PER_SESSION}回までです。明日またお試しください。")
+        if st.button("← 戻る"):
+            ss.step = 2
+            st.rerun()
+        return
+
+    # 週カードにできないとき（JSONなし・壊れている）は従来どおりMarkdown全文
+    weeks = []
+    if ss.get("plan_data"):
+        try:
+            weeks = rv.build_weeks(ss.plan_data, start_date)
+        except Exception:
+            weeks = []
+    now_idx = rv.current_week_index(weeks, start_date, jst_now()) if weeks else None
+
+    if weeks:
+        with st.container(key="sdt-card-hero"):
+            render_html(rv.hero_html(user_data, weeks, total_weeks, start_date, now_idx))
+
+    if ss.form_diagnosis:
+        with st.container(key="sdt-card-score"):
+            render_html(scores_html(ss.get("form_scores"), note=False))
+            if ss.get("form_used_fallback"):
+                st.caption(FORM_FALLBACK_NOTE)
+            with st.expander("診断の全文を読む", expanded=False):
+                st.markdown(ss.form_diagnosis)
+
+    if weeks:
+        render_week_card(weeks, now_idx)
+        races = rv.races_html(user_data.get("practice_races"))
+        if races:
+            with st.container(key="sdt-card-races"):
+                render_html(races)
+        extra = rv.supplement_blocks(ss.plan_data)
+        if extra:
+            with st.expander("計画の補足（導入・注意事項・コーチより）", expanded=False):
+                for title, body in extra:
+                    st.markdown(f"##### {title}\n\n{body}")
+    else:
+        render_result(ss.training_plan)
+
+    if ss.get("plan_used_fallback"):
+        st.caption(PLAN_FALLBACK_NOTE)
+    render_html(rv.cta_html(ss.get("form_weakness", "general")))
+
+    with st.container(key="sdt-card-save"):
+        col_dl, col_new = st.columns(2)
+        with col_dl:
+            content = rv.build_download(
+                ss.training_plan, PLAN_FALLBACK_NOTE, ss.get("plan_used_fallback"),
+                ss.form_diagnosis, ss.get("form_scores"), FORM_FALLBACK_NOTE, ss.get("form_used_fallback"),
+            )
+            st.download_button(
+                label=f"計画をダウンロード（全{total_weeks}週）",
+                data=content.encode("utf-8-sig"),
+                file_name=f"sdt_plan_{user_data['distance']}_{jst_now().strftime('%Y%m%d')}.md",
+                mime="text/markdown",
+                key="sdt_dl",
+                width="stretch",
+            )
+        with col_new:
+            if st.button("最初からやり直す", key="sdt_restart", width="stretch"):
+                for key in [
+                    "step", "user_data", "form_diagnosis", "form_scores", "form_weakness",
+                    "form_used_fallback", "use_form_in_plan", "training_plan", "plan_data",
+                    "plan_used_fallback", "sdt_week",
+                ]:
+                    if key in ss:
+                        del ss[key]
+                st.rerun()
+
+
+# =============================================
 # セッション状態の初期化
 # =============================================
 def _init_session_state():
@@ -255,6 +363,7 @@ def _init_session_state():
         "form_used_fallback": False,
         "use_form_in_plan": False,
         "training_plan": None,
+        "plan_data": None,     # AIが返した計画JSON（結果画面の週カード用）。無ければ従来のMarkdown表示
         "plan_used_fallback": False,
         "diagnosis_count": 0,
         "plan_count": 0,
@@ -350,8 +459,6 @@ with st.sidebar:
 # =============================================
 load_css()
 render_html(title_html())
-if st.session_state.step == 3:
-    render_step_indicator(st.session_state.step)
 
 # =============================================
 # STEP 1: 基本情報入力
@@ -470,103 +577,11 @@ elif st.session_state.step == 2:
             render_step2()
 
 # =============================================
-# STEP 3: トレーニング計画生成
+# STEP 3: 結果（関数は上で定義）
 # =============================================
 elif st.session_state.step == 3:
-    st.subheader("STEP 3　トレーニング計画の生成")
+    render_step3()
 
-    user_data = st.session_state.user_data
-    form_diagnosis = st.session_state.form_diagnosis
-
-    total_weeks, start_date = calculate_plan_weeks(user_data["race_date"], user_data["distance"])
-
-    render_plan_summary(user_data, total_weeks, form_diagnosis is not None)
-
-    plan_limit_reached = (
-        st.session_state.plan_count >= MAX_PLAN_GENERATIONS_PER_SESSION
-        and not st.session_state.is_admin
-    )
-
-    # 既存の計画がある場合は表示
-    if st.session_state.training_plan:
-        render_result(st.session_state.training_plan)
-        if st.session_state.get("plan_used_fallback"):
-            st.caption(PLAN_FALLBACK_NOTE)
-        render_gear_cta(st.session_state.get("form_weakness", "general"))
-
-        if st.session_state.get("form_diagnosis"):
-            with st.expander("フォーム診断結果を確認する", expanded=False):
-                if st.session_state.get("form_scores"):
-                    render_score_radar(st.session_state.form_scores)
-                if st.session_state.get("form_used_fallback"):
-                    st.caption(FORM_FALLBACK_NOTE)
-                st.markdown(st.session_state.form_diagnosis)
-
-        col_dl, col_new = st.columns(2)
-        with col_dl:
-            today_str = jst_now().strftime("%Y%m%d")
-            _download_content = st.session_state.training_plan
-            if st.session_state.get("plan_used_fallback"):
-                _download_content = (
-                    f"> {PLAN_FALLBACK_NOTE}\n\n"
-                    + _download_content
-                )
-            if st.session_state.form_diagnosis:
-                _scores = st.session_state.get("form_scores")
-                _scores_section = ""
-                if _scores:
-                    _overall = sum(_scores.values()) / len(_scores)
-                    _table_rows = "\n".join(
-                        f"| {label} | {_scores[key]} |" for key, label in SCORE_ITEMS.items()
-                    )
-                    _scores_section = (
-                        f"\n## 診断スコア\n\n"
-                        f"| 項目 | スコア |\n"
-                        f"|---|---|\n"
-                        f"{_table_rows}\n"
-                        f"| **総合スコア** | **{_overall:.1f}** |\n\n---\n"
-                    )
-                _fallback_line = (
-                    f"\n> {FORM_FALLBACK_NOTE}\n"
-                    if st.session_state.get("form_used_fallback")
-                    else ""
-                )
-                _download_content += (
-                    "\n\n---\n\n## フォーム診断結果\n"
-                    + _fallback_line
-                    + _scores_section
-                    + "\n"
-                    + st.session_state.form_diagnosis
-                )
-            st.download_button(
-                label="計画をダウンロード（Markdown）",
-                data=_download_content.encode("utf-8-sig"),
-                file_name=f"sdt_plan_{user_data['distance']}_{today_str}.md",
-                mime="text/markdown",
-                width="stretch",
-            )
-        with col_new:
-            if st.button("最初からやり直す", width="stretch"):
-                for key in [
-                    "step", "user_data", "form_diagnosis", "form_scores", "form_weakness",
-                    "form_used_fallback", "use_form_in_plan", "training_plan", "plan_used_fallback",
-                ]:
-                    if key in st.session_state:
-                        del st.session_state[key]
-                st.rerun()
-
-    elif not plan_limit_reached:
-        # 作成中画面は STEP 2 側に集約（ジョブを始めて STEP 2 の描画に任せる）
-        st.button("トレーニング計画を生成する", type="primary", width="stretch",
-                  on_click=start_plan, args=(True,))
-    else:
-        st.warning(f"1日あたりの計画生成は{MAX_PLAN_GENERATIONS_PER_SESSION}回までです。明日またお試しください。")
-
-    # 戻るボタン
-    if not st.session_state.training_plan:
-        if st.button("← 戻る"):
-            st.session_state.step = 2
-            st.rerun()
 
 # =============================================
 # フッター

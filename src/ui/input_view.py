@@ -116,7 +116,7 @@ def lowest_items(scores):
     return [label for k, label in SCORE_ITEMS.items() if int(scores[k]) == low]
 
 
-def scores_html(scores):
+def scores_html(scores, note=True):
     """5項目スコアの横棒。最も低い項目は金色。scores が None なら完了表示のみ"""
     from ..config import SCORE_ITEMS
     head = '<span class="sdt-h2" role="heading" aria-level="2">フォーム診断</span>'
@@ -129,7 +129,8 @@ def scores_html(scores):
         f'<div class="track"><i style="width:{int(scores[key]) * 10}%"></i></div><b>{int(scores[key])}</b></div>'
         for key, label in SCORE_ITEMS.items()
     )
-    return f'<div class="sdt-head">{head}{chip}</div>{bars}<div class="sdt-label">診断の全文は計画の画面で確認できます</div>'
+    foot = '<div class="sdt-label">診断の全文は計画の画面で確認できます</div>' if note else ""
+    return f'<div class="sdt-head">{head}{chip}</div>{bars}{foot}'
 
 
 def _phase_rows(names, stage):

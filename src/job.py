@@ -96,12 +96,13 @@ class PlanJob:
         self.progress = {"fallback": start_with_fallback}
         self.started = time.monotonic()
         self.result = None            # 成功時の計画本文
+        self.result_data = None       # 成功時の表示用JSON（dict）。無ければ None
         self.error = None
-        self._results, self._errors = [], []
+        self._results, self._errors, self._data = [], [], []
         self._thread = threading.Thread(
             target=planner.generate_plan,
             args=(api_key, user_data, form_diagnosis, self.total_weeks, start_date,
-                  self._results, self._errors, self.progress, start_with_fallback),
+                  self._results, self._errors, self.progress, start_with_fallback, self._data),
             daemon=True,
         )
 
@@ -116,6 +117,7 @@ class PlanJob:
             return False
         if self._results:
             self.result = self._results[0]
+            self.result_data = self._data[0] if self._data else None
         else:
             self.error = plan_error_message(self._errors[0] if self._errors else "UNKNOWN")
         return True
