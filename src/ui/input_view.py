@@ -93,3 +93,75 @@ def footer_html(year):
             f'<a class="sdt-link on" href="{BLOG_URL}" target="_blank" rel="noopener noreferrer">AkiRun｜走りを科学でアップデート ›</a>'
             f'<a class="sdt-link" href="{GUIDE_URL}" target="_blank" rel="noopener noreferrer">使い方ガイド ›</a></div>'
             f'<div class="sdt-label">開発者：あきら ｜ SDT v{_e(APP_VERSION)} ｜ © {int(year)} AkiRun</div></div>')
+
+
+# ---- STEP 2（フォーム診断）・診断中・計画作成中 ----
+
+DIAG_PHASES = ("動画をアップロード", "診断できる動画かチェック", "フォームを解析")
+
+
+def quota_html(diag_used, plan_used, is_admin, max_diag, max_plan):
+    if is_admin:
+        return '<div class="sdt-quota">管理者モード（回数制限なし）</div>'
+    d, p = max(max_diag - diag_used, 0), max(max_plan - plan_used, 0)
+    return (f'<div class="sdt-quota">今日の残り：診断 <b>{d}</b> 回 ／ 計画 <b>{p}</b> 回</div>')
+
+
+def lowest_items(scores):
+    """最もスコアが低い項目のラベル（同点は全て）。scores が無ければ空"""
+    from ..config import SCORE_ITEMS
+    if not scores:
+        return []
+    low = min(int(scores[k]) for k in SCORE_ITEMS)
+    return [label for k, label in SCORE_ITEMS.items() if int(scores[k]) == low]
+
+
+def scores_html(scores):
+    """5項目スコアの横棒。最も低い項目は金色。scores が None なら完了表示のみ"""
+    from ..config import SCORE_ITEMS
+    head = '<span class="sdt-h2" role="heading" aria-level="2">フォーム診断</span>'
+    if not scores:
+        return f'<div class="sdt-head">{head}</div><div class="sdt-label">診断が完了しました。</div>'
+    low = lowest_items(scores)
+    chip = f'<span class="sdt-chip">計画に反映する弱点：{_e("・".join(low))}</span>' if low else ""
+    bars = "".join(
+        f'<div class="sdt-score{" low" if label in low else ""}"><span>{_e(label)}</span>'
+        f'<div class="track"><i style="width:{int(scores[key]) * 10}%"></i></div><b>{int(scores[key])}</b></div>'
+        for key, label in SCORE_ITEMS.items()
+    )
+    return f'<div class="sdt-head">{head}{chip}</div>{bars}<div class="sdt-label">診断の全文は計画の画面で確認できます</div>'
+
+
+def _phase_rows(names, stage):
+    rows = []
+    for i, name in enumerate(names):
+        if i < stage:
+            mark, cls = "✓", "ok"
+        else:
+            mark, cls = i + 1, "on" if i == stage else ""
+        rows.append(f'<div class="ph {cls}"><i>{mark}</i>{_e(name)}</div>')
+    return "".join(rows)
+
+
+def _clock(elapsed):
+    m, s = divmod(int(elapsed), 60)
+    return f"{m}:{s:02d}"
+
+
+def diag_progress_html(stage, elapsed, ratio, message):
+    return (f'<div class="sdt-card sdt-prog"><div class="sdt-head"><div class="sdt-h2" role="heading" aria-level="2">フォームを診断中</div>'
+            f'<div class="clock">{_clock(elapsed)}</div></div>{_phase_rows(DIAG_PHASES, stage)}'
+            f'<div class="track"><i style="width:{ratio * 100:.0f}%"></i></div><div class="msg">{_e(message)}</div>'
+            '<div class="sdt-label">診断が終わるまで、この画面を開いたままにしてください。</div></div>')
+
+
+def plan_progress_html(elapsed, ratio, weeks, with_form, message=""):
+    """作成中の工程。入力の確認と診断結果の反映はプロンプトに渡し終えた状態で始まるため完了表示、
+    メニュー作成だけが進行中、日付の割り当ては完了までは未了のまま（実態に合わせる）"""
+    names = ["入力内容を確認"] + (["フォーム診断の結果を反映"] if with_form else []) + [f"{int(weeks)}週分のメニューを作成", "日付を割り当てて仕上げ"]
+    stage = len(names) - 2
+    msg = f'<div class="msg">{_e(message)}</div>' if message else ""
+    return (f'<div class="sdt-card sdt-prog"><div class="sdt-head"><div class="sdt-h2" role="heading" aria-level="2">計画を作成中</div>'
+            f'<div class="clock">{_clock(elapsed)}</div></div>{_phase_rows(names, stage)}'
+            f'<div class="track"><i style="width:{ratio * 100:.0f}%"></i></div>{msg}'
+            '<div class="sdt-label">作成には1〜2分かかります。この画面を開いたままにしてください。</div></div>')

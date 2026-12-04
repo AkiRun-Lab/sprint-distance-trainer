@@ -67,6 +67,11 @@ def start():
     return at.run()
 
 
+SKIP = "診断せずに計画を作る"
+RUN = "フォームを診断する"
+MAKE = "計画を作成する"
+
+
 def button(at, label):
     return next(b for b in at.button if b.label == label)
 
@@ -108,7 +113,7 @@ def test_step1_to_step2_each_distance(env, distance):
     assert not at.exception and not at.error
     assert at.session_state.step == 2
     assert at.session_state.user_data["distance"] == distance
-    assert any("STEP 2" in s for s in subheaders(at))
+    assert "フォーム診断" in markdown_text(at) and not any("STEP 2" in s for s in subheaders(at))
 
 
 def test_step1_missing_required_stays(env):
@@ -121,7 +126,7 @@ def test_step1_missing_required_stays(env):
 
 def test_skip_diagnosis_generates_plan(env):
     at = submit_step1(start(), "800m")
-    button(at, "スキップして計画を作成する").click()
+    button(at, SKIP).click()
     at.run()
     assert not at.exception and not at.error
     assert [c[0] for c in env] == ["generate_plan"]
@@ -300,3 +305,230 @@ def test_start_html_this_week_label():
     assert input_view.start_html("2026年12月07日", sat) == "12/7<small>（月）</small>"
     assert input_view.start_html("2026年11月23日", sat) == "11/23<small>（月）</small>"  # 先週以前は日付のまま
     assert input_view.start_html("2026年11月30日") == "11/30<small>（月）</small>"  # today省略時は従来表示
+
+
+# ---------------- STEP 2：フォーム診断・診断中・計画作成中（job化） ----------------
+
+import re  # noqa: E402
+
+import src.analyzer  # noqa: E402
+import src.screener  # noqa: E402
+from src.job import DiagnosisJob, PlanJob  # noqa: E402
+
+DIAG_TEXT = (
+    "## 診断\n接地は良好です。\n"
+    'SCORES_JSON: {"foot_strike": 7, "pelvis_core": 6, "arm_swing": 8, "hip_extension": 5, "vertical_osc": 8}\n'
+    "WEAKNESS_TAG: glute_core\n"
+)
+
+
+class DiagEnv:
+    def __init__(self, calls):
+        self.calls, self.fallback, self.screen = calls, False, {"ok": True, "reason": ""}
+        self.analyze_error = None
+
+    def names(self):
+        return [c[0] for c in self.calls]
+
+
+@pytest.fixture
+def diag(env, monkeypatch):
+    e = DiagEnv(env)
+
+    def upload(client, data, name):
+        e.calls.append(("upload", data, name))
+        return object()
+
+    def analyze(client, video, context, progress_state=None):
+        e.calls.append(("analyze", context, None))
+        progress_state["fallback"] = e.fallback
+        if e.analyze_error:
+            raise e.analyze_error
+        return DIAG_TEXT
+
+    def screen(client, video):
+        e.calls.append(("screen", None, None))
+        return e.screen
+
+    monkeypatch.setattr(src.analyzer, "upload_video", upload)
+    monkeypatch.setattr(src.analyzer, "analyze_form", analyze)
+    monkeypatch.setattr(src.analyzer, "cleanup_video", lambda c, v: e.calls.append(("cleanup", None, None)))
+    monkeypatch.setattr(src.screener, "screen_video", screen)
+    return e
+
+
+def diagnose(at, context="テスト練習"):
+    at.file_uploader[0].set_value(("run.mp4", b"video-bytes", "video/mp4"))
+    at.run()
+    button(at, RUN).click()
+    return at.run()
+
+
+def plain(at):
+    return re.sub(r"<[^>]+>", "", markdown_text(at) + "\n" + "\n".join(c.value for c in at.caption))
+
+
+def test_diagnosis_path_to_step3(env, diag):
+    at = submit_step1(start(), "800m")
+    # 診断前：診断ボタンは動画が無いと押せず、スキップは出る・旧ステップ表示は出ない
+    assert button(at, RUN).disabled and button(at, SKIP)
+    assert "今日の残り：診断 1 回 ／ 計画 1 回" in plain(at)
+    assert not any(m.value.startswith('<div class="step-indicator"') for m in at.markdown)
+    at = diagnose(at)
+    assert not at.exception and not at.error
+    assert diag.names() == ["upload", "screen", "analyze", "cleanup"]
+    # スコア横棒（最も低い項目だけ low）と弱点チップ
+    html_ = markdown_text(at)
+    assert html_.count('class="sdt-score') == 5 and html_.count('class="sdt-score low"') == 1
+    assert 'class="sdt-score low"><span>股関節伸展' in html_
+    assert "計画に反映する弱点：股関節伸展" in html_
+    assert not at.get("plotly_chart")
+    # 診断結果を保持している間はスキップを出さない／診断ボタンも出ない
+    assert not [b for b in at.button if b.label in (SKIP, RUN)]
+    assert at.session_state.diagnosis_count == 1 and FakeCookies.store["sdt_diag_count"] == "1"  # 次の描画の先頭でCookieに書かれる
+    button(at, MAKE).click()
+    at.run()
+    assert not at.exception and not at.error
+    assert [c[0] for c in diag.calls if c[0] == "generate_plan"] == ["generate_plan"]
+    plan_call = next(c for c in diag.calls if c[0] == "generate_plan")
+    assert "接地は良好です" in plan_call[2] and "SCORES_JSON" not in plan_call[2]
+    assert at.session_state.step == 3 and at.session_state.plan_count == 1
+    assert "テスト用ジョグ" in markdown_text(at)
+    assert FakeCookies.store["sdt_diag_count"] == "1" and FakeCookies.store["sdt_plan_count"] == "1"
+
+
+def test_job_not_started_twice_on_rerun(env, diag):
+    at = diagnose(submit_step1(start(), "800m"))
+    for _ in range(3):
+        at.run()
+    assert diag.names().count("analyze") == 1 and diag.names().count("upload") == 1
+    button(at, MAKE).click()
+    at.run()
+    for _ in range(3):
+        at.run()
+    assert [c[0] for c in diag.calls].count("generate_plan") == 1
+
+
+def test_fallback_notes_do_not_name_model(env, diag, monkeypatch):
+    diag.fallback = True
+
+    def fb_plan(api_key, user_data, form_diagnosis, total_weeks, start_date,
+                result_container, error_container, progress_state, start_with_fallback=False):
+        assert start_with_fallback  # 診断が代替モデルだったので計画も代替から始める
+        progress_state["fallback"] = True
+        result_container.append(PLAN_MD)
+
+    monkeypatch.setattr(src.planner, "generate_plan", fb_plan)
+    at = diagnose(submit_step1(start(), "800m"))
+    assert "APIの混雑のため、代替モデルで診断しました。" in plain(at)
+    button(at, MAKE).click()
+    at.run()
+    text_ = plain(at)
+    assert "APIの混雑のため、代替モデルで計画を作成しました。" in text_
+    assert "代替モデルで診断しました。" in text_  # STEP 3 の診断結果欄
+    assert "Gemini 3" not in text_
+    with open(os.path.join(APP_DIR, "app.py"), encoding="utf-8") as f:
+        assert "Gemini 3" not in f.read()
+
+
+def test_screening_ng_shows_reason_and_keeps_inputs(env, diag):
+    diag.screen = {"ok": False, "reason": "人物が映っていません"}
+    at = diagnose(submit_step1(start(), "800m"))
+    assert "人物が映っていません" in "\n".join(x.value for x in at.error)
+    assert "analyze" not in diag.names() and diag.names()[-1] == "cleanup"
+    assert at.session_state.diagnosis_count == 0 and not at.session_state.form_diagnosis
+    assert at.file_uploader and button(at, SKIP)
+
+
+def test_diagnosis_error_allows_retry_without_count(env, diag):
+    diag.analyze_error = RuntimeError("503_SERVICE_UNAVAILABLE")
+    at = diagnose(submit_step1(start(), "800m"))
+    assert "APIが一時的に利用できません" in "\n".join(x.value for x in at.error)
+    assert at.session_state.diagnosis_count == 0
+    assert not button(at, RUN).disabled  # 同じ動画で再試行できる
+    diag.analyze_error = None
+    button(at, RUN).click()
+    at.run()
+    assert diag.names().count("upload") == 2 and at.session_state.diagnosis_count == 1
+
+
+def test_diagnosis_limit_disables_run(env, diag):
+    at = submit_step1(start(), "800m")
+    at.session_state.diagnosis_count, at.session_state.counts_loaded = 1, True
+    at.run()
+    assert "1日あたりのフォーム診断は1回までです" in "\n".join(w.value for w in at.warning)
+    assert not at.file_uploader and not [b for b in at.button if b.label == RUN]
+    assert button(at, SKIP) and "診断 0 回" in plain(at)
+
+
+def test_plan_limit_goes_to_step3_without_generating(env):
+    at = submit_step1(start(), "800m")
+    at.session_state.plan_count, at.session_state.counts_loaded = 1, True
+    at.run()
+    button(at, SKIP).click()
+    at.run()
+    assert not env and at.session_state.step == 3
+    assert "1日あたりの計画生成は1回までです" in "\n".join(w.value for w in at.warning)
+
+
+def test_counts_reset_when_date_changes(env):
+    at = submit_step1(start(), "800m")
+    ss = at.session_state
+    ss.diagnosis_count, ss.plan_count, ss.counts_loaded = 1, 1, True
+    ss.counts_date = "2020-01-01"
+    at.run()
+    assert at.session_state.diagnosis_count == 0 and at.session_state.plan_count == 0
+    assert "診断 1 回 ／ 計画 1 回" in plain(at)
+
+
+def test_cookie_written_before_date_reset(env):
+    at = start()
+    ss = at.session_state
+    ss.diagnosis_count, ss.cookie_write_pending, ss.counts_date, ss.counts_loaded = 1, True, "2020-01-01", True
+    at.run()
+    assert FakeCookies.store["sdt_diag_count"] == "1"
+
+
+class Endless:
+    """1回描画したあと止める（描画途中の画面を検査するため）"""
+    def wait(self, timeout):
+        if getattr(self, "_once", False):
+            raise RuntimeError("stop here")
+        self._once = True
+        return False
+
+
+class EndlessPlan(Endless, PlanJob):
+    pass
+
+
+class EndlessDiag(Endless, DiagnosisJob):
+    pass
+
+
+@pytest.mark.parametrize("with_form", [False, True])
+def test_plan_running_screen_steps(env, with_form):
+    at = submit_step1(start(), "800m")
+    job = EndlessPlan("k", at.session_state.user_data, "診断本文" if with_form else None)
+    at.session_state.plan_job = job
+    at.run()
+    shown = plain(at)
+    assert f"{job.total_weeks}週分のメニューを作成" in shown and "日付を割り当てて仕上げ" in shown
+    assert ("フォーム診断の結果を反映" in shown) is with_form
+    assert "作成には1〜2分かかります。この画面を開いたままにしてください。" in shown
+    assert not at.file_uploader and not at.text_area and not [b for b in at.button if b.label in (SKIP, RUN, MAKE)]
+
+
+def test_diag_running_screen_steps(env):
+    at = submit_step1(start(), "800m")
+    at.session_state.diag_job = EndlessDiag(object(), b"v", "run.mp4", "")
+    at.run()
+    shown = plain(at)
+    for name in ("動画をアップロード", "診断できる動画かチェック", "フォームを解析"):
+        assert name in shown
+    assert not at.file_uploader
+
+
+def test_streamlit_config_has_max_upload_size():
+    with open(os.path.join(APP_DIR, ".streamlit", "config.toml"), encoding="utf-8") as f:
+        assert re.search(r"(?m)^maxUploadSize\s*=\s*200\s*$", f.read())

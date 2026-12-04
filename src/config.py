@@ -145,6 +145,8 @@ def get_planner_max_tokens(total_weeks: int) -> int:
 # =============================================
 
 SUPPORTED_VIDEO_TYPES = ["mp4", "mov", "avi", "webm"]
+# アップロード上限（MB）。.streamlit/config.toml の maxUploadSize と一致させる
+MAX_VIDEO_SIZE_MB = 200
 VIDEO_POLL_INTERVAL = 2      # ポーリング間隔（秒）
 VIDEO_UPLOAD_TIMEOUT = 120   # タイムアウト（秒）
 MAX_DIAGNOSES_PER_SESSION = 1

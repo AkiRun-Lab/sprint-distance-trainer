@@ -21,7 +21,7 @@ a.sdt-link,a.sdt-link:visited{display:inline-flex;align-items:center;min-height:
 a.sdt-link.on,a.sdt-link.on:visited{border-color:#FF8A7A;color:#FF8A7A !important}
 
 /* カード（st.container(key="sdt-card-...")） */
-[class*="st-key-sdt-card-"]{background:#131A24;border-radius:16px;padding:22px 26px;box-sizing:border-box;color:#E8EDF3;font-family:'Noto Sans JP',sans-serif}
+.sdt-card,[class*="st-key-sdt-card-"]{background:#131A24;border-radius:16px;padding:22px 26px;box-sizing:border-box;color:#E8EDF3;font-family:'Noto Sans JP',sans-serif}
 [class*="st-key-sdt-card-"] [data-testid=stMarkdownContainer]:has(> div){margin-bottom:0 !important}
 [class*="st-key-sdt-card-"] :is([data-baseweb=input],[data-baseweb=select] > div,[data-baseweb=textarea]){background:#0B0F17 !important;border-radius:12px}
 [class*="st-key-sdt-card-"] :is(input,textarea){font-size:16px}
@@ -45,7 +45,47 @@ a.sdt-link.on,a.sdt-link.on:visited{border-color:#FF8A7A;color:#FF8A7A !importan
 .st-key-sdt_next button p{font-size:18px;font-weight:700;color:#0B0F17}
 .st-key-sdt_next button:hover{background:#FFB0A5}
 
-/* ---- STEP2/3で使う旧部品（暗いテーマ用に色だけ調整） ---- */
+/* ---- STEP 2（フォーム診断・診断中・計画作成中） ---- */
+.sdt-sub{font-size:15px;color:#C9D2DE;line-height:1.8;margin:8px 0 14px}
+.sdt-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px 16px;margin-bottom:12px}
+.sdt-h2{font-size:19px;font-weight:700;line-height:1.5;color:#E8EDF3}
+.sdt-chip{display:inline-block;background:#263142;border-radius:999px;padding:4px 12px;font-size:13px;font-weight:500;color:#F4C66B}
+.sdt-quota{font-size:15px;color:#C9D2DE}
+.sdt-quota b{font-family:'Barlow Semi Condensed',sans-serif;font-size:26px;color:#FF8A7A}
+.sdt-score{display:flex;align-items:center;gap:10px;padding:6px 0;font-size:14px}
+.sdt-score span{flex:0 0 84px}
+.sdt-score b{flex:0 0 22px;text-align:right;font-size:20px;font-family:'Barlow Semi Condensed','Noto Sans JP',sans-serif;font-variant-numeric:tabular-nums}
+.sdt-score .track{flex:1;height:10px;border-radius:5px;background:#0B0F17}
+.sdt-score .track i{display:block;height:10px;border-radius:5px;background:#FF8A7A}
+.sdt-score.low .track i{background:#F4C66B}
+.sdt-score.low b{color:#F4C66B}
+.sdt-prog .clock{font-family:'Barlow Semi Condensed',sans-serif;font-variant-numeric:tabular-nums;font-size:56px;font-weight:700;line-height:1;color:#FF8A7A}
+.sdt-prog .ph{display:flex;align-items:center;gap:10px;padding:8px 0;color:#8B97A8}
+.sdt-prog .ph i{flex:none;font-style:normal;width:28px;height:28px;border-radius:50%;background:#263142;display:flex;align-items:center;justify-content:center;font-size:14px}
+.sdt-prog .ph.ok i{color:#FF8A7A}
+.sdt-prog .ph.on{color:#E8EDF3;font-weight:700}
+.sdt-prog .ph.on i{background:#FF8A7A;color:#0B0F17}
+.sdt-prog .track{height:10px;border-radius:5px;background:#0B0F17;margin:14px 0 10px}
+.sdt-prog .track i{display:block;height:10px;border-radius:5px;background:#FF8A7A}
+.sdt-prog .msg{font-size:15px;color:#C9D2DE;margin-bottom:6px}
+[data-testid=stFileUploaderDropzone]{background:#0B0F17;border:1.5px dashed #33415A;border-radius:12px}
+[data-testid=stFileUploaderDropzone]:hover{border-color:#FF8A7A}
+/* アップロード欄の英語表記を日本語に（形式・容量は上のラベルに書いている） */
+[data-testid=stFileUploaderDropzoneInstructions]{display:none}
+[data-testid=stFileUploaderDropzone]:has([data-testid=stFileUploaderDropzoneInstructions]) button{width:100%;min-height:48px}
+[data-testid=stFileUploaderDropzone]:has([data-testid=stFileUploaderDropzoneInstructions]) button p{font-size:0}
+[data-testid=stFileUploaderDropzone]:has([data-testid=stFileUploaderDropzoneInstructions]) button p::after{content:"ファイルを選択";font-size:16px;font-weight:700}
+.st-key-sdt-card-diag video{max-height:360px;background:#000;border-radius:12px;object-fit:contain}
+:is(.st-key-sdt_diag_run,.st-key-sdt_plan_run) button{min-height:64px;border-radius:16px;border:0}
+:is(.st-key-sdt_diag_run,.st-key-sdt_plan_run) button p{font-size:18px;font-weight:700}
+:is(.st-key-sdt_diag_run,.st-key-sdt_plan_run) button:disabled{background:#182130;border:1px solid #33415A}
+:is(.st-key-sdt_diag_run,.st-key-sdt_plan_run) button:not(:disabled){background:#FF8A7A}
+:is(.st-key-sdt_diag_run,.st-key-sdt_plan_run) button:not(:disabled) p{color:#0B0F17}
+:is(.st-key-sdt_diag_run,.st-key-sdt_plan_run) button:not(:disabled):hover{background:#FFB0A5}
+:is(.st-key-sdt_skip,.st-key-sdt_back) button{min-height:48px;border-radius:24px;background:transparent;border:1px solid #33415A;color:#E8EDF3}
+:is(.st-key-sdt_skip,.st-key-sdt_back) button:hover{border-color:#FF8A7A;color:#FF8A7A}
+
+/* ---- STEP3で使う旧部品（暗いテーマ用に色だけ調整） ---- */
 .step-indicator{display:flex;align-items:center;justify-content:center;gap:0;margin:1rem 0}
 .step-item{display:flex;flex-direction:column;align-items:center;gap:.4rem}
 .step-circle{width:36px;height:36px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:.95rem;border:2px solid #33415A;background:#131A24;color:#8B97A8;transition:all .3s ease}
@@ -73,6 +113,7 @@ a.sdt-link.on,a.sdt-link.on:visited{border-color:#FF8A7A;color:#FF8A7A !importan
 
 @media (max-width:640px){
 .sdt-title .h{font-size:26px}
+.sdt-prog .clock{font-size:46px}
 [class*="st-key-sdt-card-"]{padding:18px}
 .plan-summary .summary-grid{grid-template-columns:repeat(2,1fr)}
 }

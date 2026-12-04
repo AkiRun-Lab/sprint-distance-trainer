@@ -3,9 +3,8 @@ SDT（Sprint & Distance Trainer）
 短距離〜中距離ランナー向けトレーニング計画生成ツール
 """
 import hmac
-import threading
 import time
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 import streamlit as st
 from google import genai
@@ -16,6 +15,7 @@ from src.config import (
     DISTANCE_OPTIONS,
     DISTANCE_CATEGORIES,
     SUPPORTED_VIDEO_TYPES,
+    MAX_VIDEO_SIZE_MB,
     MAX_DIAGNOSES_PER_SESSION,
     MAX_PLAN_GENERATIONS_PER_SESSION,
     SCORE_ITEMS,
@@ -23,9 +23,8 @@ from src.config import (
     RETRY_503_MAX_ATTEMPTS,
     jst_now,
 )
-from src.screener import screen_video
-from src.analyzer import upload_video, analyze_form, cleanup_video, extract_scores_json, extract_weakness_tag
-from src.planner import calculate_plan_weeks, generate_plan
+from src.job import ANALYZE, DiagnosisJob, PlanJob
+from src.planner import calculate_plan_weeks
 from src.ui.components import (
     load_css,
     render_html,
@@ -35,7 +34,10 @@ from src.ui.components import (
     render_gear_cta,
     render_score_radar,
 )
-from src.ui.input_view import diff_text, footer_html, preview_html, step_html, title_html
+from src.ui.input_view import (
+    diag_progress_html, diff_text, footer_html, plan_progress_html, preview_html,
+    quota_html, scores_html, step_html, title_html,
+)
 
 # =============================================
 # ページ設定
@@ -74,163 +76,171 @@ GENERATION_ESTIMATED_SECONDS = 60
 # ＋フォールバック1回のハング」で約610秒。バックオフ待機分の余裕を見て700秒とする
 GENERATION_TIMEOUT_SECONDS = 700
 
+FORM_FALLBACK_NOTE = "※ APIの混雑のため、代替モデルで診断しました。"
+PLAN_FALLBACK_NOTE = "※ APIの混雑のため、代替モデルで計画を作成しました。"
 
-def _run_plan_generation(api_key, user_data, form_diagnosis) -> bool:
-    """計画生成をスレッドで実行し、プログレスバーを表示する。成功時 True。
 
-    ボタン押下と同一スクリプト実行内で呼ぶこと。中間 st.rerun() を挟むと
-    ブラウザに前画面の dim overlay が残るフリーズが起きる（v1.8.4）。
-    直前のフォーム診断が代替モデルにフォールバックしていた場合は、プライマリの
-    混雑が判明済みとして計画生成も代替モデルから開始する（start_with_fallback）。
-    """
-    total_weeks, start_date = calculate_plan_weeks(user_data["race_date"], user_data["distance"])
-    result_container = []
-    error_container = []
-    start_with_fallback = bool(st.session_state.get("form_used_fallback"))
-    progress_state = {"fallback": start_with_fallback}
-    thread = threading.Thread(
-        target=generate_plan,
-        args=(
-            api_key, user_data, form_diagnosis, total_weeks, start_date,
-            result_container, error_container, progress_state, start_with_fallback,
-        ),
-        daemon=True,
-    )
-    thread.start()
+def _diag_limited() -> bool:
+    return st.session_state.diagnosis_count >= MAX_DIAGNOSES_PER_SESSION and not st.session_state.is_admin
 
-    prog = st.progress(0.0, text="計画の作成を開始しています...")
-    start_time = time.monotonic()
-    while thread.is_alive():
-        elapsed = time.monotonic() - start_time
-        if elapsed >= GENERATION_TIMEOUT_SECONDS:
-            # APIハングでプログレスバーが永遠に止まらないよう打ち切る
-            # （スレッドはdaemonのため放置してよい。成功してもカウントは増えない）
-            prog.empty()
-            st.error("⚠️ 計画の生成に時間がかかりすぎています。時間をおいて再試行してください。")
-            return False
-        pct = min(elapsed / GENERATION_ESTIMATED_SECONDS, 0.95)
-        minutes, seconds = divmod(int(elapsed), 60)
-        if progress_state.get("fallback"):
-            label = f"混雑のため代替モデルで計画を生成中... {minutes}分{seconds:02d}秒経過"
+
+def _plan_limited() -> bool:
+    return st.session_state.plan_count >= MAX_PLAN_GENERATIONS_PER_SESSION and not st.session_state.is_admin
+
+
+def start_diag():
+    """診断ボタンのコールバック。次の描画で入力欄を出さずに診断中画面へ移る（処理は job のスレッドが進める）"""
+    ss = st.session_state
+    video = ss.get(f"sdt_video_{ss.input_gen}") or (ss.job_video if ss.job_can_retry else None)
+    if video is None or _diag_limited() or ss.diag_job is not None or ss.plan_job is not None:
+        return
+    ss.job_video, ss.job_context = video, ss.get(f"sdt_context_{ss.input_gen}") or ""
+    ss.job_error, ss.job_can_retry, ss.plan_error = None, False, None
+    ss.diag_job = DiagnosisJob(client, video.getvalue(), video.name, ss.job_context).start()
+    ss.input_gen += 1
+
+
+def start_plan(use_diagnosis):
+    """計画作成ボタンのコールバック。診断結果を使わない（スキップ）場合は保持中の診断を破棄する"""
+    ss = st.session_state
+    if ss.plan_job is not None or ss.diag_job is not None:
+        return
+    if _plan_limited():
+        ss.step = 3
+        return
+    ss.job_error, ss.plan_error = None, None
+    if not use_diagnosis:
+        ss.form_diagnosis = None
+        ss.use_form_in_plan = False
+    ss.plan_job = PlanJob(
+        api_key, ss.user_data, ss.form_diagnosis, start_with_fallback=bool(ss.get("form_used_fallback")),
+    ).start()
+    ss.step = 2
+
+
+def render_diag_running(slot):
+    """処理は DiagnosisJob のスレッドが進める。再描画・再接続されても同じ処理に付き直すだけで、二重に実行しない"""
+    ss = st.session_state
+    job = ss.diag_job
+    while True:
+        done = job.wait(0.5)
+        now = time.monotonic()
+        ratio = min((now - job.stage_started) / ANALYZE_EXPECTED_SEC, 0.95) if job.stage == ANALYZE else 0.0
+        if job.stage < ANALYZE:
+            message = "動画を準備しています"
+        elif job.progress.get("fallback"):
+            message = "混雑のため代替モデルで解析しています"
+        elif job.progress["attempt"] > 1:
+            message = f"API混雑のため自動再試行しています（{job.progress['attempt']}回目/最大{RETRY_503_MAX_ATTEMPTS}回）"
         else:
-            label = f"トレーニング計画を作成中... {minutes}分{seconds:02d}秒経過（目安 約1分）"
-        prog.progress(pct, text=label)
-        time.sleep(1)
+            message = "解析の目安は30秒〜2分です"
+        slot.markdown(diag_progress_html(job.stage, now - job.started, ratio, message), unsafe_allow_html=True)
+        if done:
+            break
+    slot.empty()
 
-    thread.join()
-
-    if result_container:
-        prog.progress(1.0, text="計画作成完了")
-        st.session_state.training_plan = result_container[0]
-        st.session_state.plan_count += 1
-        st.session_state.plan_used_fallback = bool(progress_state.get("fallback"))
-        st.session_state.cookie_write_pending = True
-        return True
-
-    # 失敗時：プログレスバーと「作成中」表示を残さない（watchdog打ち切りとも共通）
-    prog.empty()
-    err = error_container[0] if error_container else "UNKNOWN"
-    if "503_SERVICE_UNAVAILABLE" in err:
-        st.error("⚠️ サーバーが混雑しています。しばらく待ってから再試行してください。")
-    elif "429_RATE_LIMITED" in err:
-        st.error("⚠️ APIのリクエスト上限に達しました。しばらく待ってから再試行してください。")
-    elif "TIMEOUT_EXCEEDED" in err:
-        st.error("⚠️ 計画生成が10分を超えたため中断しました。時間をおいて再試行してください。")
+    ss.diag_job = None
+    if job.result:
+        r = job.result
+        ss.form_diagnosis, ss.form_scores, ss.form_weakness = r["text"], r["scores"], r["weakness"]
+        ss.form_used_fallback = r["used_fallback"]
+        ss.use_form_in_plan = True
+        ss.job_video, ss.job_context = None, ""
+        ss.diagnosis_count += 1
+        ss.cookie_write_pending = True
     else:
-        st.error(f"⚠️ 計画の生成に失敗しました: {err}")
-    return False
+        ss.job_error, ss.job_can_retry = (f"⚠️ {job.error}" if job.can_retry else f"❌ {job.error}"), job.can_retry
+        if not job.can_retry:
+            ss.job_video = None
+    # 動画の削除（cleanup）まで終わってからrerun → 次の描画サイクルの先頭でCookieを書く
+    st.rerun()
 
 
-def _diagnosis_worker(client, video_file, context, progress_state, result_container, error_container):
-    """フォーム診断をスレッドで実行し、結果 or エラーメッセージをコンテナに格納する。
+def render_plan_running(slot):
+    ss = st.session_state
+    job = ss.plan_job
+    timed_out = False
+    while True:
+        done = job.wait(0.5)
+        elapsed = time.monotonic() - job.started
+        if not done and elapsed >= GENERATION_TIMEOUT_SECONDS:
+            # APIハングで画面が永遠に止まらないよう打ち切る（スレッドはdaemonのため放置してよい。成功してもカウントは増えない）
+            timed_out = True
+            break
+        ratio = min(elapsed / GENERATION_ESTIMATED_SECONDS, 0.95)
+        message = "混雑のため代替モデルで作成しています" if job.progress.get("fallback") else ""
+        slot.markdown(
+            plan_progress_html(elapsed, ratio, job.total_weeks, job.form_diagnosis is not None, message),
+            unsafe_allow_html=True,
+        )
+        if done:
+            break
+    slot.empty()
 
-    ワーカースレッドから呼ばれるため、この関数内で streamlit（st.*）を呼ばないこと。
-    """
-    try:
-        text = analyze_form(client, video_file, context, progress_state)
-        result_container.append(text)
-    except Exception as e:
-        error_container.append(str(e))
-
-
-def _run_form_diagnosis(client, video_file, context) -> bool:
-    """フォーム診断をスレッドで実行し、プログレスバーを表示する。成功時 True。
-
-    ボタン押下と同一スクリプト実行内で呼ぶこと。中間 st.rerun() を挟むと
-    ブラウザに前画面の dim overlay が残るフリーズが起きる（v1.8.4、_run_plan_generationと同じ制約）。
-    """
-    progress_state = {"attempt": 1}
-    result_container = []
-    error_container = []
-    thread = threading.Thread(
-        target=_diagnosis_worker,
-        args=(client, video_file, context, progress_state, result_container, error_container),
-        daemon=True,
-    )
-    thread.start()
-
-    prog = st.progress(0.0, text="解析を開始しています...")
-    start_time = time.monotonic()
-    while thread.is_alive():
-        elapsed = time.monotonic() - start_time
-        pct = min(elapsed / ANALYZE_EXPECTED_SEC, 0.95)
-        minutes, seconds = divmod(int(elapsed), 60)
-        # 経過時間は再試行中も常に表示し続ける
-        if progress_state.get("fallback"):
-            label = f"混雑のため代替モデルで解析中... {minutes}分{seconds:02d}秒経過"
-        elif progress_state["attempt"] > 1:
-            label = (
-                f"フォームを解析中... {minutes}分{seconds:02d}秒経過"
-                f"（API混雑のため自動再試行{progress_state['attempt']}回目/最大{RETRY_503_MAX_ATTEMPTS}回）"
-            )
-        else:
-            label = f"フォームを解析中... {minutes}分{seconds:02d}秒経過（目安30秒〜2分）"
-        prog.progress(pct, text=label)
-        time.sleep(1)
-
-    thread.join()
-
-    if result_container:
-        prog.progress(1.0, text="解析完了")
-        diagnosis_result = result_container[0]
-        result_body, scores = extract_scores_json(diagnosis_result)
-        result_body, weakness = extract_weakness_tag(result_body)
-        st.session_state.form_diagnosis = result_body
-        st.session_state.form_scores = scores
-        st.session_state.form_weakness = weakness
-        st.session_state.form_used_fallback = bool(progress_state.get("fallback"))
-        st.session_state.use_form_in_plan = True
-        st.session_state.diagnosis_count += 1
-        st.session_state.cookie_write_pending = True
-        return True
-
-    # 失敗時：プログレスバーと「解析中/再試行中」表示を残さない
-    prog.empty()
-    err = error_container[0] if error_container else "UNKNOWN_ERROR"
-    if "429_RATE_LIMITED" in err:
-        st.error("⚠️ APIのレート制限に達しました。しばらく待ってから再試行してください。")
-    elif "503_SERVICE_UNAVAILABLE" in err:
-        st.error("⚠️ APIが一時的に利用できません。しばらく待ってから再試行してください。")
-    elif "TIMEOUT_EXCEEDED" in err:
-        st.error("⚠️ 解析が5分を超えたため中断しました。動画を短くする・圧縮するなどして再試行してください。（診断回数は消費されていません）")
+    ss.plan_job = None
+    if timed_out:
+        ss.plan_error = "計画の生成に時間がかかりすぎています。時間をおいて再試行してください。"
+    elif job.result:
+        ss.training_plan = job.result
+        ss.plan_count += 1
+        ss.plan_used_fallback = job.used_fallback
+        ss.cookie_write_pending = True
+        ss.step = 3
     else:
-        st.error(f"⚠️ エラーが発生しました: {err}")
-    return False
+        ss.plan_error = job.error
+    st.rerun()
 
 
-def _generate_plan_inline(api_key, user_data, form_diagnosis):
-    """STEP 2 のボタン押下時にインラインで計画生成を実行し、STEP 3 へ遷移する。"""
-    plan_limit_reached = (
-        st.session_state.plan_count >= MAX_PLAN_GENERATIONS_PER_SESSION
-        and not st.session_state.is_admin
-    )
-    if plan_limit_reached:
-        st.session_state.step = 3
+def render_step2():
+    ss = st.session_state
+    if ss.plan_error:
+        st.error(f"⚠️ {ss.plan_error}")
+    if ss.job_error:
+        st.error(ss.job_error)
+
+    if ss.form_diagnosis:
+        # 診断結果を保持中：再アップロード導線・回数制限警告・スキップは出さない
+        # （スキップを出すと押した瞬間に取得済みの診断結果が破棄されるため）
+        with st.container(key="sdt-card-score"):
+            render_html(scores_html(ss.form_scores))
+            if ss.get("form_used_fallback"):
+                st.caption(FORM_FALLBACK_NOTE)
+            st.button("計画を作成する", type="primary", key="sdt_plan_run",
+                      on_click=start_plan, args=(True,), width="stretch")
+    else:
+        with st.container(key="sdt-card-diag"):
+            render_html(step_html(4, "フォーム診断", "任意・1日1回"))
+            render_html('<div class="sdt-sub">走っている動画があれば、フォームの弱点を計画に反映します。なくても計画は作れます。</div>')
+            if not _diag_limited():
+                uploaded = st.file_uploader(
+                    f"{' / '.join(SUPPORTED_VIDEO_TYPES).upper()}・最大{MAX_VIDEO_SIZE_MB}MB",
+                    type=SUPPORTED_VIDEO_TYPES, key=f"sdt_video_{ss.input_gen}",
+                )
+                if uploaded:
+                    st.video(uploaded)
+                elif ss.job_can_retry:
+                    st.caption(f"前回の動画「{ss.job_video.name}」のまま再試行できます。別の動画にする場合は選び直してください。")
+                st.text_area(
+                    "距離・気になる点など（任意）", key=f"sdt_context_{ss.input_gen}", value=ss.job_context, height=120,
+                    placeholder=(
+                        "例1：1000m×5インターバルの5本目後半です。ペースは3分30秒/kmです。\n"
+                        "例2：100m走のレース動画です。6コースの黄色いランシャツの選手のフォームを診断してください。"
+                    ),
+                )
+                st.button("フォームを診断する", type="primary", key="sdt_diag_run", on_click=start_diag, width="stretch",
+                          disabled=(uploaded is None and not ss.job_can_retry))
+            else:
+                st.warning(f"1日あたりのフォーム診断は{MAX_DIAGNOSES_PER_SESSION}回までです。明日またお試しください。")
+            st.button("診断せずに計画を作る", key="sdt_skip", on_click=start_plan, args=(False,), width="stretch")
+
+    with st.container(key="sdt-card-quota"):
+        render_html(quota_html(ss.diagnosis_count, ss.plan_count, ss.is_admin,
+                               MAX_DIAGNOSES_PER_SESSION, MAX_PLAN_GENERATIONS_PER_SESSION))
+
+    if st.button("← 戻る", key="sdt_back"):
+        ss.step = 1
         st.rerun()
 
-    if _run_plan_generation(api_key, user_data, form_diagnosis):
-        st.session_state.step = 3
-        st.rerun()
 
 # =============================================
 # セッション状態の初期化
@@ -252,6 +262,15 @@ def _init_session_state():
         "counts_loaded": False,
         "cookie_write_pending": False,
         "_first_render_done": False,
+        "counts_date": None,
+        "input_gen": 0,        # 入力欄のkeyの世代。診断を始めるたびに変え、前の動画や文面が残らないようにする
+        "diag_job": None,
+        "plan_job": None,
+        "job_video": None,
+        "job_context": "",
+        "job_error": None,
+        "job_can_retry": False,
+        "plan_error": None,
     }
     for k, v in defaults.items():
         if k not in st.session_state:
@@ -286,6 +305,14 @@ if st.session_state.get("cookie_write_pending"):
     _cookie_controller.set("sdt_diag_count", str(st.session_state.diagnosis_count), **_cookie_opts)
     _cookie_controller.set("sdt_plan_count", str(st.session_state.plan_count), **_cookie_opts)
     st.session_state.cookie_write_pending = False
+
+# タブを開いたまま日付をまたいだら、回数を新しい日に合わせる（Cookieの書き込みより後に行う）
+_today = jst_now().strftime("%Y-%m-%d")
+if st.session_state.counts_date != _today:
+    if st.session_state.counts_date is not None:
+        st.session_state.diagnosis_count = 0
+        st.session_state.plan_count = 0
+    st.session_state.counts_date = _today
 
 # =============================================
 # API クライアント初期化
@@ -323,7 +350,7 @@ with st.sidebar:
 # =============================================
 load_css()
 render_html(title_html())
-if st.session_state.step > 1:
+if st.session_state.step == 3:
     render_step_indicator(st.session_state.step)
 
 # =============================================
@@ -432,126 +459,15 @@ if st.session_state.step == 1:
 # STEP 2: フォーム診断（オプション）
 # =============================================
 elif st.session_state.step == 2:
-    st.subheader("STEP 2　フォーム診断（任意）")
-    st.info(
-        "走っている動画をアップロードすると、フォームの問題点を診断してトレーニング計画に組み込みます。\n"
-        "スキップしてもトレーニング計画は作成できます。"
-    )
-
-    diagnosis_limit_reached = (
-        st.session_state.diagnosis_count >= MAX_DIAGNOSES_PER_SESSION
-        and not st.session_state.is_admin
-    )
-
-    diag_btn_ph = None
-    skip_btn_ph = None
-    if st.session_state.form_diagnosis:
-        # 診断結果を保持中：再アップロード導線・回数制限警告・スキップは出さない
-        # （スキップを出すと押した瞬間に取得済みの診断結果が破棄されるため）
-        uploaded_file = None
-        context_input = ""
-        run_diagnosis = False
-        skip_diagnosis = False
-    elif not diagnosis_limit_reached:
-        uploaded_file = st.file_uploader(
-            "動画をアップロード（MP4/MOV/AVI/WEBM、200MBまで）",
-            type=SUPPORTED_VIDEO_TYPES,
-        )
-        if uploaded_file:
-            st.video(uploaded_file)
-        context_input = st.text_area(
-            "距離・気になる点など（任意）",
-            placeholder=(
-                "例1：1000m×5インターバルの5本目後半です。ペースは3分30秒/kmです。\n"
-                "例2：100m走のレース動画です。6コースの黄色いランシャツの選手のフォームを診断してください。"
-            ),
-            height=80,
-        )
-
-        col_diag, col_skip = st.columns(2)
-        with col_diag:
-            diag_btn_ph = st.empty()
-            run_diagnosis = diag_btn_ph.button(
-                "フォームを診断する",
-                disabled=(uploaded_file is None),
-                width="stretch",
-            )
-        with col_skip:
-            skip_btn_ph = st.empty()
-            skip_diagnosis = skip_btn_ph.button(
-                "スキップして計画を作成する",
-                width="stretch",
-            )
+    # 画面全体を1つのst.emptyに入れる。処理中は中身ごと置き換わり、入力欄が薄く残らない
+    _slot = st.empty()
+    if st.session_state.plan_job is not None:
+        render_plan_running(_slot)
+    elif st.session_state.diag_job is not None:
+        render_diag_running(_slot)
     else:
-        st.warning(f"1日あたりのフォーム診断は{MAX_DIAGNOSES_PER_SESSION}回までです。明日またお試しください。")
-        skip_btn_ph = st.empty()
-        skip_diagnosis = skip_btn_ph.button("スキップして計画を作成する", width="stretch")
-        run_diagnosis = False
-        uploaded_file = None
-        context_input = ""
-
-    # フォーム診断の実行
-    video_file = None
-    if run_diagnosis and uploaded_file:
-        # 処理中は無効化ボタンに差し替えて誤クリックを防ぐ（rerun不使用＝v1.8.4 dim overlay制約に抵触しない）
-        diag_btn_ph.button("フォームを診断する", width="stretch", disabled=True, key="diag_btn_disabled")
-        video_bytes = uploaded_file.read()
-        try:
-            with st.status("動画をアップロード中...", expanded=True):
-                video_file = upload_video(client, video_bytes, uploaded_file.name)
-                st.write("アップロード完了")
-
-            with st.status("動画をチェック中...", expanded=False):
-                screen_result = screen_video(client, video_file)
-
-            if not screen_result["ok"]:
-                st.error(f"❌ {screen_result['reason']}")
-            else:
-                with st.status("フォームを解析中...", expanded=True) as status:
-                    diag_ok = _run_form_diagnosis(client, video_file, context_input)
-                    if diag_ok:
-                        status.update(label="診断完了", state="complete")
-                    else:
-                        # エラーメッセージはこのブロック内に描画されるため、畳むと隠れてしまう
-                        status.update(label="フォーム解析に失敗しました", state="error", expanded=True)
-
-        except RuntimeError as e:
-            err = str(e)
-            if "429_RATE_LIMITED" in err:
-                st.error("⚠️ APIのレート制限に達しました。しばらく待ってから再試行してください。")
-            elif "503_SERVICE_UNAVAILABLE" in err:
-                st.error("⚠️ APIが一時的に利用できません。しばらく待ってから再試行してください。")
-            else:
-                st.error(f"⚠️ エラーが発生しました: {err}")
-        finally:
-            if video_file:
-                cleanup_video(client, video_file)
-
-    # 次のステップへ進むボタン（診断完了後）— cleanup完了後にまとめて表示
-    if st.session_state.form_diagnosis:
-        st.success("診断完了！")
-        if st.session_state.get("form_used_fallback"):
-            st.caption("※ APIの混雑のため、代替モデル（Gemini 3 Flash）で診断しました。")
-        if st.session_state.get("form_scores"):
-            render_score_radar(st.session_state.form_scores)
-        plan_btn_ph = st.empty()
-        if plan_btn_ph.button("計画を作成する →", width="stretch", type="primary"):
-            # 処理中は無効化ボタンに差し替えて誤クリックを防ぐ（rerun不使用＝v1.8.4 dim overlay制約に抵触しない）
-            plan_btn_ph.button("計画を作成する →", width="stretch", type="primary", disabled=True, key="plan_btn_disabled")
-            _generate_plan_inline(api_key, st.session_state.user_data, st.session_state.form_diagnosis)
-
-    # スキップ
-    if skip_diagnosis:
-        # 処理中は無効化ボタンに差し替えて誤クリックを防ぐ（rerun不使用＝v1.8.4 dim overlay制約に抵触しない）
-        skip_btn_ph.button("スキップして計画を作成する", width="stretch", disabled=True, key="skip_btn_disabled")
-        st.session_state.form_diagnosis = None
-        st.session_state.use_form_in_plan = False
-        _generate_plan_inline(api_key, st.session_state.user_data, None)
-
-    # 戻るボタン
-    if st.button("← 戻る"):
-        st.session_state.step = 1
-        st.rerun()
+        with _slot.container():
+            render_step2()
 
 # =============================================
 # STEP 3: トレーニング計画生成
@@ -575,7 +491,7 @@ elif st.session_state.step == 3:
     if st.session_state.training_plan:
         render_result(st.session_state.training_plan)
         if st.session_state.get("plan_used_fallback"):
-            st.caption("※ APIの混雑のため、代替モデル（Gemini 3 Flash）で計画を生成しました。")
+            st.caption(PLAN_FALLBACK_NOTE)
         render_gear_cta(st.session_state.get("form_weakness", "general"))
 
         if st.session_state.get("form_diagnosis"):
@@ -583,7 +499,7 @@ elif st.session_state.step == 3:
                 if st.session_state.get("form_scores"):
                     render_score_radar(st.session_state.form_scores)
                 if st.session_state.get("form_used_fallback"):
-                    st.caption("※ APIの混雑のため、代替モデル（Gemini 3 Flash）で診断しました。")
+                    st.caption(FORM_FALLBACK_NOTE)
                 st.markdown(st.session_state.form_diagnosis)
 
         col_dl, col_new = st.columns(2)
@@ -592,7 +508,7 @@ elif st.session_state.step == 3:
             _download_content = st.session_state.training_plan
             if st.session_state.get("plan_used_fallback"):
                 _download_content = (
-                    "> ※ APIの混雑のため、代替モデル（Gemini 3 Flash）で計画を生成しました。\n\n"
+                    f"> {PLAN_FALLBACK_NOTE}\n\n"
                     + _download_content
                 )
             if st.session_state.form_diagnosis:
@@ -611,7 +527,7 @@ elif st.session_state.step == 3:
                         f"| **総合スコア** | **{_overall:.1f}** |\n\n---\n"
                     )
                 _fallback_line = (
-                    "\n> ※ APIの混雑のため、代替モデル（Gemini 3 Flash）で診断しました。\n"
+                    f"\n> {FORM_FALLBACK_NOTE}\n"
                     if st.session_state.get("form_used_fallback")
                     else ""
                 )
@@ -640,12 +556,9 @@ elif st.session_state.step == 3:
                 st.rerun()
 
     elif not plan_limit_reached:
-        gen_btn_ph = st.empty()
-        if gen_btn_ph.button("トレーニング計画を生成する", type="primary", width="stretch"):
-            # 処理中は無効化ボタンに差し替えて誤クリックを防ぐ（rerun不使用＝v1.8.4 dim overlay制約に抵触しない）
-            gen_btn_ph.button("トレーニング計画を生成する", type="primary", width="stretch", disabled=True, key="gen_btn_disabled")
-            if _run_plan_generation(api_key, user_data, form_diagnosis):
-                st.rerun()
+        # 作成中画面は STEP 2 側に集約（ジョブを始めて STEP 2 の描画に任せる）
+        st.button("トレーニング計画を生成する", type="primary", width="stretch",
+                  on_click=start_plan, args=(True,))
     else:
         st.warning(f"1日あたりの計画生成は{MAX_PLAN_GENERATIONS_PER_SESSION}回までです。明日またお試しください。")
 
