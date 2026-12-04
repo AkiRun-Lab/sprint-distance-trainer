@@ -348,7 +348,10 @@ def render_step3():
 
     if weeks:
         with st.container(key="sdt-card-hero"):
-            render_html(rv.hero_html(user_data, weeks, total_weeks, start_date, now_idx))
+            if weeks and (not isinstance(ss.get("sdt_week"), int) or not 0 <= ss.sdt_week < len(weeks)):
+                ss.sdt_week = now_idx if now_idx is not None else 0
+            render_html(rv.hero_html(user_data, weeks, total_weeks, start_date, now_idx,
+                                     ss.sdt_week if weeks else None))
 
     if ss.form_diagnosis:
         with st.container(key="sdt-card-score"):

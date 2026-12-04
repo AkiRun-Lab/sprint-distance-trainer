@@ -924,3 +924,16 @@ def test_phase_bands_group_by_base_name_real_ai_example():
     html_ = rv.hero_html({"distance": "400m", "current_best": "64", "target_time": "60", "race_date": "2027-03-14"},
                          weeks, 15, "2026年11月30日", 0)
     assert "第1〜5週" in html_ and "第12〜15週" in html_ and "競技期" in html_
+
+
+def test_hero_follows_selected_week():
+    from src.ui import result_view as rv
+    names = ["GPP（一般的体力準備期）"] * 5 + ["SPP（専門的体力準備期）"] * 6 + ["競技期（本番）"] * 4
+    weeks = [{"phase": n, "no": i + 1} for i, n in enumerate(names)]
+    ud = {"distance": "400m", "current_best": "64", "target_time": "60", "race_date": "2027-03-14"}
+    same = rv.hero_html(ud, weeks, 15, "2026年11月30日", 0, 0)
+    assert "いまは <b" in same and "第1週・GPP" in same
+    other = rv.hero_html(ud, weeks, 15, "2026年11月30日", 0, 8)
+    assert "表示中 <b" in other and "第9週・SPP" in other and "いまは第1週" in other
+    assert '<div class="r on"><span class="w">第6〜11週</span>' in other  # 選んだ週の期を強調
+    assert 'class="mk" style="left:56.67%"' in other  # (8+0.5)/15

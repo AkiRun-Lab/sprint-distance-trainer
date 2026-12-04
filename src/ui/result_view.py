@@ -177,7 +177,7 @@ def _race_label(race_date):
         return _text(race_date)
 
 
-def hero_html(user_data, weeks, total_weeks, start_date, now_idx):
+def hero_html(user_data, weeks, total_weeks, start_date, now_idx, sel_idx=None):
     """ヒーロー：種目・期間・現在→目標・期分けの帯・「いまは第N週」"""
     md, wd = format_start_date(start_date)
     chip = f"{int(total_weeks)}週 ｜ {md}{wd} 〜 {_race_label(user_data.get('race_date'))}"
@@ -188,21 +188,25 @@ def hero_html(user_data, weeks, total_weeks, start_date, now_idx):
              f'<div><div class="sdt-label">目標</div><div class="sdt-num big">{_e(user_data.get("target_time", ""))}</div></div></div>')
     phases = ""
     if weeks:
-        cur = None if now_idx is None else now_idx
+        # 強調は「選んでいる週」に連動（未指定ならいまの週、期間外なら第1週）
+        cur = sel_idx if sel_idx is not None else (now_idx if now_idx is not None else 0)
         bands = phase_bands(weeks)
         on = lambda lo, hi: cur is not None and lo <= cur <= hi
         # 帯は色だけ（文字を入れると細い期で縦長に崩れる）。名前は下の一覧に出す
         bar = "".join(f'<i class="{"on" if on(lo, hi) else ""}" style="flex:{n}"></i>' for name, n, lo, hi in bands)
+        mark = f'<b class="mk" style="left:{(cur + 0.5) / len(weeks) * 100:.2f}%"></b>' 
         rows = "".join(
             f'<div class="r{" on" if on(lo, hi) else ""}"><span class="w">{_week_span(weeks, lo, hi)}</span>'
             f'<span class="n">{_e(name or "—")}</span></div>'
             for name, n, lo, hi in bands)
-        now = ""
-        if cur is not None:
-            w = weeks[cur]
-            label = f"第{w['no']}週" + (f"・{phase_label(w['phase'])}" if w["phase"] else "")
+        w = weeks[cur]
+        label = f"第{w['no']}週" + (f"・{phase_label(w['phase'])}" if w["phase"] else "")
+        if now_idx is not None and now_idx == cur:
             now = f'<div class="sdt-label">いまは <b class="a">{_e(label)}</b></div>'
-        phases = f'<div class="sdt-phs"><div class="sdt-label">期分け</div><div class="sdt-pb">{bar}</div><div class="sdt-pl">{rows}</div>{now}</div>'
+        else:
+            tail = f'<span class="sdt-label" style="white-space:nowrap"> ／ いまは第{weeks[now_idx]["no"]}週</span>' if now_idx is not None else ""
+            now = f'<div class="sdt-label">表示中 <b class="a">{_e(label)}</b>{tail}</div>'
+        phases = f'<div class="sdt-phs"><div class="sdt-label">期分け</div><div class="sdt-pb">{bar}{mark}</div><div class="sdt-pl">{rows}</div>{now}</div>'
     return f'{head}<div class="sdt-hero">{times}{phases}</div>'
 
 
