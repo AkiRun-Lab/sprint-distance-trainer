@@ -113,9 +113,9 @@ _PHASE_KEY_RE = re.compile(r"^\s*(phase\s*\d+|フェーズ\s*\d+|第\s*\d+\s*期
 
 
 def _base_name(name):
-    """括弧の前までの名前（「競技期（テーパリング中期）」→「競技期」）"""
+    """括弧か「・」の前までの名前（「競技期（テーパリング中期）」「競技期・レース週」→「競技期」）"""
     short = _PHASE_KEY_RE.sub("", name or "", count=1).strip()
-    return re.split(r"[（(]", short, maxsplit=1)[0].strip() or short
+    return re.split(r"[（(・]", short, maxsplit=1)[0].strip() or short
 
 
 def phase_key(name):

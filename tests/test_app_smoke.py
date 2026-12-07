@@ -937,3 +937,11 @@ def test_hero_follows_selected_week():
     assert "表示中 <b" in other and "第9週・SPP" in other and "いまは第1週" in other
     assert '<div class="r on"><span class="w">第6〜11週</span>' in other  # 選んだ週の期を強調
     assert 'class="mk" style="left:56.67%"' in other  # (8+0.5)/15
+
+
+def test_phase_bands_group_by_name_before_nakaguro():
+    """2026-12-08 本物のAIの出力：「競技期・テーパリング」「競技期・レース週（…）」が2行に分かれた"""
+    from src.ui import result_view as rv
+    names = ["GPP（一般的準備期・有酸素基盤期）"] * 6 + ["SPP"] * 7 + ["競技期・テーパリング"] * 3 + ["競技期・レース週（本番および回復期）"]
+    weeks = [{"phase": n, "no": i + 1} for i, n in enumerate(names)]
+    assert rv.phase_bands(weeks) == [("GPP（一般的準備期・有酸素基盤期）", 6, 0, 5), ("SPP", 7, 6, 12), ("競技期", 4, 13, 16)]
