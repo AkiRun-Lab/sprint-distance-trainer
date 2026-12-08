@@ -568,7 +568,7 @@ if st.session_state.step == 1:
         render_html(step_html(2, "あなたについて"))
         col1, col2 = st.columns(2)
         with col1:
-            nickname = st.text_input("ニックネーム（任意）", placeholder="未入力なら「ランナー」", key="nickname_input")
+            nickname = st.text_input("ニックネーム（任意）", placeholder="例：あきら", key="nickname_input")
             gender = st.selectbox("性別", ["男性", "女性", "その他"])
         with col2:
             age = st.number_input("年齢", min_value=10, max_value=100, value=30)
