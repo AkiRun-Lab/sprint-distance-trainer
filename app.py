@@ -377,7 +377,7 @@ def render_step3():
 
     if ss.get("plan_used_fallback"):
         st.caption(PLAN_FALLBACK_NOTE)
-    render_html(rv.cta_html(ss.get("form_weakness", "general")))
+    render_html(rv.cta_html(ss.get("form_weakness", "general") if ss.form_diagnosis else "no_diagnosis"))
 
     with st.container(key="sdt-card-save"):
         col_dl, col_new = st.columns(2)

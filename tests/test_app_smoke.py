@@ -945,3 +945,11 @@ def test_phase_bands_group_by_name_before_nakaguro():
     names = ["GPP（一般的準備期・有酸素基盤期）"] * 6 + ["SPP"] * 7 + ["競技期・テーパリング"] * 3 + ["競技期・レース週（本番および回復期）"]
     weeks = [{"phase": n, "no": i + 1} for i, n in enumerate(names)]
     assert rv.phase_bands(weeks) == [("GPP（一般的準備期・有酸素基盤期）", 6, 0, 5), ("SPP", 7, 6, 12), ("競技期", 4, 13, 16)]
+
+
+def test_cta_without_diagnosis_uses_own_copy(env):
+    at = submit_step1(start(), "800m")
+    button(at, SKIP).click()
+    at.run()
+    html_ = markdown_text(at)
+    assert "計画に出てくる補強トレーニング" in html_ and "上の診断で" not in html_

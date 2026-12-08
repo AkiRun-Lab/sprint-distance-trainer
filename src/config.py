@@ -11,7 +11,7 @@ def jst_now() -> datetime:
 
 
 APP_NAME = "SDT | Sprint & Distance Trainer"
-APP_VERSION = "1.14.0"
+APP_VERSION = "1.14.1"
 
 # 診断スコアの5項目（キー: Geminiに出力させる英語キー、値: 表示ラベル）
 SCORE_ITEMS = {
@@ -59,6 +59,12 @@ WEAKNESS_CTA_VARIANTS = {
     "general": {
         "title": "💪 補強メニューを、自宅で実践する",
         "sub": "上の診断で挙がった補強種目に必要な用品を、用途別にAmazonのおすすめリストにまとめました。殿筋・体幹・足首の安定づくりと弾性の強化に役立つグッズを揃えています。",
+        "url": AMAZON_FITNESS_LIST_URL,
+    },
+    # フォーム診断をしなかった場合（「上の診断で…」の文言が合わないため分ける・2026-12-08）
+    "no_diagnosis": {
+        "title": "💪 補強メニューを、自宅で実践する",
+        "sub": "計画に出てくる補強トレーニングに使える用品を、用途別にAmazonのおすすめリストにまとめました。殿筋・体幹・足首の安定づくりと弾性の強化に役立つグッズを揃えています。",
         "url": AMAZON_FITNESS_LIST_URL,
     },
 }
